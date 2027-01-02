@@ -10,6 +10,8 @@ import camera_journal
 from flight_alerts import SWITCHES, CellGuess, DisarmWatch, HomeWatch, evaluate_alerts, unavailable
 
 RESTARTED_SHOWN_S = 30  # «Камера перезапустилась сама» after it is back
+RESTARTED = "Камера перезапустилась сама"
+POWER_BACK = "Камера ввімкнулась знову: у неї зникало живлення"  # the battery was changed, or a bad contact
 HOLD_S = (
     5  # a battery warning stays this long after it clears (no blinking at the threshold); it appears as fast as ever
 )
@@ -35,6 +37,8 @@ class FlightAlertsRuntime(QObject):
         self._disarmed_at = None
         self._battery = None  # (alert, shown until): the battery warning just seen
         self._restarted_at = None  # the camera restarted by itself
+        self._restarted_text = RESTARTED
+        self._hot = False  # «Камера гаряча» is on
         self._disarm_watch = DisarmWatch()
         self._disarmed_where = ("", None)
         # Any controller (audit 2.1.48): the cells the voltage shows, the distance from the arming point, and what
@@ -74,6 +78,7 @@ class FlightAlertsRuntime(QObject):
             health = (self._camera.features or {}).get("health") or {}
             state["cameraTempC"] = health.get("tempC")
             state["cameraHeatLevel"] = health.get("heatLevel")
+            state["cameraWasHot"] = self._hot
         return state
 
     def _follow_drone(self, telemetry):
@@ -155,7 +160,7 @@ class FlightAlertsRuntime(QObject):
             return []
         if not self._expiry.isActive():
             self._expiry.start()
-        return [{"code": "camera-restarted", "level": "warning", "text": "Камера перезапустилась сама"}]
+        return [{"code": "camera-restarted", "level": "warning", "text": self._restarted_text}]
 
     @Slot(str, "QVariantMap")
     def cameraEvent(self, kind, info):
@@ -165,6 +170,7 @@ class FlightAlertsRuntime(QObject):
         if kind != "back" or not info.get("restarted") or (info.get("expected") and info.get("reason") != "guard"):
             return
         self._restarted_at = self._clock()
+        self._restarted_text = POWER_BACK if info.get("reason") == "power-on" else RESTARTED
         self._expiry.start()
         self.refresh()
 
@@ -200,6 +206,7 @@ class FlightAlertsRuntime(QObject):
             "homeDistanceM": self._home_m,
         }
         alerts = evaluate_alerts(telemetry, self._station.alertThresholds, session, self._station_state())
+        self._hot = any(a["code"] == "camera-hot" for a in alerts)
         alerts = self._held(alerts, telemetry) + self._restarted_note()
         if not self._seen_connected or self._camera_restarting():
             # The station's own camera reboot: the FC's data come through the camera and are back with it (bench
@@ -221,6 +228,7 @@ class FlightAlertsRuntime(QObject):
         self._disarm_watch.reset()
         self._battery = None  # the last flight's battery warning and camera restart are not this one's
         self._restarted_at = None
+        self._hot = False
         self.changed.emit()
         self.refresh()
 

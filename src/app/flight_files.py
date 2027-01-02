@@ -36,6 +36,7 @@ class _Place:
 
     def __init__(self, folder, header: dict, lines: dict, retry_s: float, failed=lambda: None):
         self.folder = Path(folder)
+        self.new = False  # the folder must not be there yet: another station may begin in the same second
         self._header, self._lines, self._retry_s, self._failed = header, lines, retry_s, failed
         self._ready = False
         self._files: dict = {}
@@ -131,11 +132,23 @@ class _Place:
 
     def _write(self):
         if not self._ready:
-            self.folder.mkdir(parents=True, exist_ok=True)
+            self._make()
             write_json_atomic(self.folder / HEADER, self._header, ensure_ascii=False, indent=1)
             self._ready = True
         for name in NAMES:
             self._append(name, self._lines[name])
+
+    def _make(self):
+        """One try, so a disk that is gone is waited for once (the flight begins on the screen's thread)."""
+        name = self.folder.name
+        for n in range(2, 100):
+            try:
+                self.folder.mkdir(parents=True, exist_ok=not self.new)
+                return
+            except FileExistsError:
+                if not self.new:
+                    raise
+                self.folder = self.folder.with_name(f"{name} ({n})")
 
     def _append(self, name, lines):
         file = self._files.get(name)
@@ -189,18 +202,27 @@ class _Place:
 class FlightFiles:
     """``add()`` from the screen's thread; everything that touches the disk is in _Place."""
 
-    def __init__(self, folder, header: dict, spare=None, retry_s: float = RETRY_S):
+    def __init__(self, folder, header: dict, spare=None, retry_s: float = RETRY_S, *, new: bool = False):
         self._lines: dict = {name: [] for name in NAMES}  # the whole flight: a folder can always get it from the start
         self._lock = threading.Lock()
         self._home = _Place(folder, dict(header), self._lines, retry_s, self._look)
         self._spare = _Place(spare, dict(header), self._lines, retry_s) if spare else None
         self._place = self._home
+        self._home.new = new
         self._home.attempt()  # the folder is there before the flight recorder opens its own file in it
+        self._home.new = False  # its name is known to the others now
+        if self._spare is not None and self._home.folder != Path(folder):
+            self._spare.folder = self._spare.folder.with_name(self._home.folder.name)
         self._home.start()
 
     @property
     def folder(self) -> Path:
         return self._place.folder
+
+    @property
+    def home(self) -> Path:
+        """The flight's own folder, also while its journal goes on in the spare one."""
+        return self._home.folder
 
     @property
     def moved(self) -> bool:
