@@ -257,7 +257,10 @@ def test_the_near_table_names_a_cell_only_beyond_what_chance_does():
 
     def row(px, judge, blind, bare):
         ways = {"judge": judge, "blind": blind, "no judge": bare}
-        return {"case": [640, "fox", px, 0.2, 0.5, "vibe"], **{way: {"hit": hit, "each": [hit]} for way, hit in ways.items()}}
+        return {
+            "case": [640, "fox", px, 0.2, 0.5, "vibe"],
+            **{way: {"hit": hit, "each": [hit]} for way, hit in ways.items()},
+        }
 
     text = stood.near_table([row(4, 80.0, 95.0, 90.0), row(5, 79.0, 60.0, 90.0)]).splitlines()
     assert "BELOW" not in text[0]  # (ten points below: what five clicks wander by themselves)

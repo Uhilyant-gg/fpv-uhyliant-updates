@@ -805,4 +805,3 @@ def test_a_jolt_nobody_told_of_is_neither_the_thing_leaving_nor_the_camera_turni
     assert read[10] is None, read[10]
     assert max(value for value in read if value is not None) < 0.25 * left, read
     assert read[13] is not None and read[15] is not None, read
-
