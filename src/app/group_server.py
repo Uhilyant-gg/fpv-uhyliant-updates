@@ -41,6 +41,7 @@ MAX_WAIT = 900
 PARALLEL_CHECKS = 2
 FLIGHT_HOLD = 45
 FLIGHT_KEEP_S = 60  # a flight that goes on is written this often
+NOT_CLEARED = 'Станції групи ще не зняті з сервера на цьому ПК. Натисніть ще раз.'
 REMOVED_KEPT = 200  # the cameras deleted from the group the server remembers, so that no old copy brings one back
 KEY_JOURNAL = 200  # the hub-key changes the server remembers (audit B1)
 CAMERA_KEYS = (
@@ -252,7 +253,6 @@ class GroupServerState:
         self.keys['pilots'] = {norm_email(k): v for k, v in self.keys['pilots'].items()}
         self.failures = {}  # e-mail or node -> (wrong tries, not before)
         self.heard = {}  # node -> when its station last asked this server anything (memory only)
-        self._heard_from = {}  # node -> ... and since when without a gap of FLIGHT_HOLD
         self._flights_kept = -1e9  # when the flights were last written
         if cut:
             self._keep_flights()  # cut once: the next load does not start the time anew
@@ -396,25 +396,30 @@ class GroupServerState:
             self.save()
             return ''
 
-    def delete_group(self, lobby=True):
+    def delete_group(self, lobby=True, flies=lambda: '') -> str:
         """The owner deleted the group: its member stations come off the hub, and its lobby when it is the active
-        group's (the hub has one lobby); this PC's own cameras stay."""
+        group's (the hub has one lobby); this PC's own cameras stay. flies: who flies now, asked under the lock, so that
+        no station can take a camera between the answer and its leaving the hub's list. '' = done, NOT_CLEARED = the
+        hub did not take the new list (again: it is sent again), else what ``flies`` said and nothing is changed."""
+        hub = WIREGUARD_HUB
         with self.lock:
+            why = flies()
+            if why:
+                return why
             stations = [n for n, m in self.data['members'].items() if m.get('role') != 'owner']
             self.keys.pop('wgSecret', None)
             for key in ('created', 'network'):
                 self.data.pop(key, None)
             self.save()
+            for node in stations if hub is not None else ():
+                hub.remove_station(node, apply=False)
         # The hub is told once, outside the lock (code audit 2.1.26, C1): its SYSTEM task waits up to ~60 s, and the
         # group's server must not stand meanwhile. Blocking: a worker thread only.
-        hub = WIREGUARD_HUB
-        if hub is None:
-            return
-        gone = [hub.remove_station(node, apply=False) for node in stations]
-        if lobby:
-            hub.set_lobby('')
-        elif any(gone):
-            hub.apply_peers()
+        if hub is None or not (lobby or stations):
+            return ''
+        done = hub.set_lobby('') if lobby else hub.apply_peers()
+        # Not set up here, or this PC is another group's member: nobody is on its own hub.
+        return '' if done or not hub.ready() or hub.member_now() else NOT_CLEARED
 
     def new_code(self):
         with self.lock:
@@ -1146,8 +1151,10 @@ class GroupServerState:
             return {f.get('node') for f in self.data.get('flights', {}).values() if f.get('until', 0) > now}
 
     def silent_flights(self, email=None, node=None) -> dict:
-        """{camera: (who, seconds)}: a station of the group flew it, neither landed it nor was heard since (this PC
-        itself left out). Not known is not «nobody», and not for ever: as of every silent pilot (who_flies.FLIGHT_S).
+        """{camera: (who, seconds)}: a station of the group flew it and has not said that the flight ended (this PC
+        itself left out). Only that word ends it at once (``flight``, active False): a station that asks other things is
+        not a landed one, on a weak link its word of the flight is what gets lost (third review of PR 1098). Not known
+        is not «nobody», and not for ever: as of every silent pilot (who_flies.FLIGHT_S).
         No lock, as ``others_flying``: the screen's thread asks it too."""
         if not self.data.get('created'):
             return {}
@@ -1156,24 +1163,11 @@ class GroupServerState:
             n, until = flight.get('node'), flight.get('until', 0)
             left = until - FLIGHT_HOLD + who_flies.FLIGHT_S - now
             m = members.get(n) or {}
-            if n in (self.node_id, None) or until > now or left <= 0 or self._back(n, now - until):
+            if n in (self.node_id, None) or until > now or left <= 0:
                 continue
             if (node is None or n == node) and (email is None or m.get('email') == norm_email(email)):
                 out[camera] = (m.get('callsign') or m.get('stationName') or 'інша станція', left)
         return out
-
-    def hear(self, node):
-        """A member's station asked something."""
-        now = time.monotonic()
-        if now - self.heard.get(node, -1e9) > FLIGHT_HOLD:
-            self._heard_from[node] = now
-        self.heard[node] = now
-
-    def _back(self, node, ended) -> bool:
-        """Heard again without a flight after its lock ended (``ended`` s ago). Not at its first word: a station that
-        started anew in the air needs as long as a lock to open its camera again."""
-        at = self.heard.get(node)
-        return at is not None and time.monotonic() - at < ended and at - self._heard_from.get(node, at) >= FLIGHT_HOLD
 
     def silent_nodes(self) -> set:
         """The stations of ``silent_flights``: not taken off the hub until then either."""
@@ -1259,7 +1253,7 @@ def make_handler(state, node_of, member_of=None):
             if not node:
                 self._answer(403, {'error': 'network'})
             elif node != state.node_id:
-                state.hear(node)
+                state.heard[node] = time.monotonic()
             return node
 
         def _body(self, limit=MAX_BODY):

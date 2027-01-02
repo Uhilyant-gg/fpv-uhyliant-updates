@@ -21,7 +21,7 @@ import job_faults
 import cloud_groups
 import group_in_air
 from group_client import WireGuardJoin, http_json, no_wireguard_text
-from group_server import FLIGHT_HOLD, MIN_PASSWORD, PORT, WIREGUARD, GroupServerState, start_http, wg_node
+from group_server import FLIGHT_HOLD, MIN_PASSWORD, NOT_CLEARED, PORT, WIREGUARD, GroupServerState, start_http, wg_node
 from group_sync import ASK, GONE, MINE, GroupSync, RemovedCameras
 from plain_names import plain_texts
 from qml_safe import plain
@@ -144,6 +144,7 @@ class GroupRuntime(QObject):
         self._leave_error = ''
         self._left.connect(self._on_left)
         self._let_go_done = None  # let_go: what follows when the hub is clear
+        self._not_cleared = set()  # groups (their file) whose stations the hub did not let go: said already
         self._said_not_in = {}  # (button, cloud group) -> when «this PC is not in the group» was said
         self.wireguard_hub = None  # wireguard_hub.WireGuardHub, set by main: the group's network
         self.ask_camera = None  # main: address -> does another station fly the camera there (group_in_air.ask_camera)
@@ -372,7 +373,7 @@ class GroupRuntime(QObject):
                 # It may begin meanwhile: this PC's network and list wait until the pilot asks again.
                 error = ask() or self._began(members) or cloud() or self._began(members)
                 if not error:
-                    work()
+                    error = work() or ''
             except Exception:  # noqa: BLE001 - in work(): the account still changes, the group is left on this PC
                 pass
             finally:
@@ -584,8 +585,9 @@ class GroupRuntime(QObject):
         return ''
 
     def leave_all_job(self):
-        """What leaving every group means on this PC, as one job for a worker thread (it waits for the hub): the server
-        stops, the member's tunnel is left, the own groups come off the hub. Also «Видалити акаунт назавжди»."""
+        """What leaving every group means on this PC, as one job for a worker thread (it waits for the hub): the own
+        groups come off the hub, the server stops, the member's tunnel is left. Also «Видалити акаунт назавжди». The
+        job's answer: '' = done, else why not (the account stays; pressed again it goes on)."""
         hub = self.wireguard_hub
         leave_tunnel = hub is not None and any(s['mode'] == 'member' for s in self._account.servers)
         owned = [
@@ -599,17 +601,36 @@ class GroupRuntime(QObject):
         ]
         vault = self._vault
 
-        def work():
+        def clear(state, path, active) -> str:
+            try:
+                state = state or GroupServerState(path, vault=vault)
+                why = state.delete_group(lobby=active, flies=self.flies_now)
+            except Exception:  # noqa: BLE001 - its stations may still be on the hub: not silently
+                why = NOT_CLEARED
+            if why != NOT_CLEARED:
+                return why
+            # Said once. Every later list of the hub goes without these stations, so a hub that fails again keeps nobody
+            # in the account for ever.
+            again = path in self._not_cleared
+            self._not_cleared.add(path)
+            return '' if again else why
+
+        def work() -> str:
+            # The group this station works in goes last, its server and the tunnel after it: who stops here (a flight that
+            # began meanwhile, each group takes up to a minute) keeps them as they were.
+            for state, path, active in sorted(owned, key=lambda group: group[2]):
+                why = clear(state, path, active)
+                if why:
+                    return why
+            why = self.flies_now() if leave_tunnel else ''
+            if why:
+                return why
             server, self._server = self._server, None
             if server is not None:
                 server.shutdown()
             if leave_tunnel:
                 hub.leave_group_tunnel()
-            for state, path, active in owned:
-                try:
-                    (state or GroupServerState(path, vault=vault)).delete_group(lobby=active)
-                except Exception:  # noqa: BLE001 - the next group is still deleted
-                    pass
+            return ''
 
         return work
 

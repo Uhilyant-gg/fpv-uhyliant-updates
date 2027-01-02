@@ -967,7 +967,11 @@ def test_deleting_the_account_for_good_asks_the_password_and_clears_the_cloud_an
     assert one.cloud.deleteAccount(PASSWORD) == "" and order == ["asked", "deleted", "looked"]
     assert one.cloud.message == "Акаунт у хмарі видалено, а з цього ПК ще ні. Зараз летить Орел."
     assert one.account.personId == person and left == [], "his network on this PC stays until he lands"
-    one.cloud._client.delete_account, one.cloud.before_leave = delete, lambda: ""
+    one.cloud.before_leave, one.cloud.on_delete = lambda: "", lambda: lambda: "Станції ще не зняті."
+    one.vault.put("cloud/token-" + person, token)
+    assert one.cloud.deleteAccount(PASSWORD) == "" and one.account.personId == person, "the hub did not let them go"
+    assert one.cloud.message == "Акаунт у хмарі видалено, а з цього ПК ще ні. Станції ще не зняті."
+    one.cloud._client.delete_account, one.cloud.on_delete = delete, lambda: lambda: left.append("groups")
     one.vault.put("cloud/token-" + person, token)
 
     restarts = one.restarts

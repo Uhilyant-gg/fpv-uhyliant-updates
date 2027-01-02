@@ -980,10 +980,10 @@ class CloudAccount(QObject):
                 return "", kept
             if leave is not None:
                 try:
-                    leave()
+                    kept = leave() or ""  # a flight that began, or the hub did not let the stations go
                 except Exception:  # noqa: BLE001 - the account is gone already: this PC lets it go too
                     pass
-            return "", ""
+            return "", kept
 
         def finish(said):
             why, kept = said

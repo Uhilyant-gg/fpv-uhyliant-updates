@@ -140,7 +140,7 @@ def two_groups(tmp_path, monkeypatch):
     other.wireguard_hub = type('Hub', (), {'member_now': lambda _s: False, 'address_of': lambda _s, _c: '10.47.0.9'})()
     monkeypatch.setattr(GroupServerState, 'cameras', lambda _s: [{'id': 'c1', 'name': 'Хвіст'}])
     gone = []
-    monkeypatch.setattr(GroupServerState, 'delete_group', lambda _s, lobby=True: gone.append(lobby))
+    monkeypatch.setattr(GroupServerState, 'delete_group', lambda _s, lobby=True, flies=None: gone.append(lobby))
     return other, account, sid, gone
 
 
@@ -172,7 +172,7 @@ def test_a_flight_its_server_still_holds_counts_and_a_member_pc_asks_no_camera(t
     assert group.removeServer(sid) and 'летить Орел' in group.leaveError and asked == [] and gone == []
     monkeypatch.undo()
     monkeypatch.setattr(GroupServerState, 'cameras', lambda _s: [{'id': 'c1', 'name': 'Хвіст'}])
-    monkeypatch.setattr(GroupServerState, 'delete_group', lambda _s, lobby=True: gone.append(lobby))
+    monkeypatch.setattr(GroupServerState, 'delete_group', lambda _s, lobby=True, flies=None: gone.append(lobby))
     monkeypatch.setattr(group, '_path_for', lambda _s: account._path.parent / 'none.json')
     group.wireguard_hub.__class__.member_now = lambda _s: True  # its own hub is down: nobody flies over it
     assert group.removeServer(sid) and asked == [] and gone == [False]
