@@ -421,6 +421,22 @@ def test_the_side_readers_know_who_flies_before_the_agent_has_told(tmp_path):
     assert not b.flown_elsewhere("another"), "not known: read as ever"
 
 
+def black_box_leaves(source, device, flown):
+    """The black box's question as the station is started with it, for a camera at an address with no camera open."""
+    import textwrap
+    from types import SimpleNamespace
+
+    start = source.index("    def flown_from_another_station(host):")
+    body = textwrap.dedent(source[start : source.index("    camera_black_box.leave_alone = ", start)])
+    names = {
+        "rt": SimpleNamespace(connections=SimpleNamespace(device_at=lambda _h: device)),
+        "d": SimpleNamespace(activeId=""),
+        "camera_agent": SimpleNamespace(flown_elsewhere=lambda _d: False, leave_alone=lambda _d: flown),
+    }
+    exec(body, names)  # noqa: S102 - this project's own source
+    return names["flown_from_another_station"]("192.0.2.9")
+
+
 def test_startup_wires_the_side_readers():
     text = (HERE / "startup_cameras.py").read_text(encoding="utf-8")
     assert "camera_agent.group_flown = group.flying_now" in text
@@ -447,6 +463,12 @@ def test_startup_wires_the_side_readers():
     assert "starlink_dish.flyer_unknown = camera_features.flyer_unknown = camera_agent.flyer_unknown" in text
     flight = (HERE / "startup_flight.py").read_text(encoding="utf-8")
     assert "elsewhere=lambda: seat.leave_alone(device_id)" in flight
+    assert "free=free if seat.waits(device_id) else None" in flight
+    assert "return not d.activeId and known_free(device_id)" in flight, "no login of its own"
+    assert "camera_agent.answers_here(camera) or camera_agent._who.nobody_since(camera, moment)" in flight, "no group"
+    assert "rt.connections.device_at(host) or d.activeId" in flight, "a viewer's black box never logs in"
+    assert black_box_leaves(flight, device="", flown=False), "whose camera it is is not known: nor who flies it"
+    assert black_box_leaves(flight, device="c1", flown=True) and not black_box_leaves(flight, device="c1", flown=False)
     assert "seat = camera_logs.Seat(camera_agent.flown_elsewhere)" in flight and "seat.note(device_id" in flight
 
 

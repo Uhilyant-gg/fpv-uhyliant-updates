@@ -1,11 +1,20 @@
 """A station of the group flies: neither it is taken off the hub nor the group deleted until it lands (audit 2.1.48 F8)."""
 
 import threading
+from contextlib import contextmanager
+from http.server import ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 
+import cloud_groups
+import group_server
+import test_wireguard_hub as twh
+import who_flies
 from account import AccountRuntime
+from group_client import http_json
 from group_runtime import FLIGHTS_HEARD_S, SERVER_LATE_S, WHO_FLIES_WAIT_S
+from group_server import GroupServerState
 from source_text import startup_text
 from test_group_runtime import wg_runtime
 from test_group_server import ask, node, wg_group
@@ -54,6 +63,23 @@ def test_the_owner_is_told_who_flies_and_nothing_changes(tmp_path, monkeypatch, 
         state.flight(orel, 'cam', False)
         getattr(group, what)(*args)
         assert group.leaveError == '' and state.member(orel) is None
+
+
+def test_right_after_a_start_the_group_is_not_deleted_before_its_stations_have_said_who_flies(tmp_path, monkeypatch):
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    group, _hub = wg_runtime(tmp_path, monkeypatch, account)
+    state, *_ = wg_group(tmp_path / 'g', monkeypatch)
+    orel = orel_flies(state)
+    state.flight(orel, 'cam', False)
+    monkeypatch.setattr(group, '_state', state)
+    monkeypatch.setattr(type(account), 'mode', 'owner')
+    now = [1000.0]
+    group._clock, group._listening_from = lambda: now[0], 1000.0
+    group.removeMember(orel)
+    assert group.leaveError.startswith('Ще не відомо') and state.member(orel)
+    now[0] += FLIGHTS_HEARD_S
+    group.removeMember(orel)
+    assert group.leaveError == '' and state.member(orel) is None
 
 
 def test_after_a_start_nobody_has_said_is_not_nobody_flies(tmp_path, monkeypatch):
@@ -113,6 +139,46 @@ def test_the_hub_knows_who_of_the_group_flies_and_when_it_cannot_know_yet(tmp_pa
     assert group.others_fly() == '', 'a member is no hub'
 
 
+def test_a_pilot_who_fell_silent_in_the_air_is_not_nobody_and_not_for_ever(tmp_path, monkeypatch):
+    """Review of PR 1098: 45 s after the last word of a flying station its group was deleted, its place taken away."""
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    group, _hub = wg_runtime(tmp_path, monkeypatch, account)
+    state, *_ = wg_group(tmp_path / 'g', monkeypatch)
+    now = [5000.0]
+    state.clock = lambda: now[0]
+    orel = orel_flies(state)
+    monkeypatch.setattr(group, '_state', state)
+    monkeypatch.setattr(type(account), 'mode', 'owner')
+    now[0] += 120
+    said = 'Орел летить або вже сів: зв’язку з ним немає. Натисніть ще раз після посадки або за 19 хв.'
+    assert group._others_text() == group.why_others() == said
+    assert group.others_fly() == '', 'the repair of the hub may be what brings him back'
+    account.othersFly = group.why_others
+    assert account.whyNotSwitch() == said
+    group.removeMember(orel)
+    assert group.leaveError == said and state.member(orel)
+    assert not state.remove(orel) and not state.remove_pilot('o@x.com') and state.silent_nodes() == {orel}
+    assert group._others_text(node=node(6)) == '', 'another station is not held by him'
+    state.flight(state.node_id, 'cam', False)
+    assert state.silent_nodes() == {orel}, 'only he himself says that he has landed'
+    state.flight(orel, 'cam', True)
+    now[0] += 120
+    state.flight(orel, 'cam', False)
+    assert group.why_others() == '' and state.silent_nodes() == set(), 'landed'
+    state.flight(orel, 'cam', True)
+    now[0] += who_flies.FLIGHT_S
+    assert group.why_others() == '' and state.remove(orel), 'not for ever'
+
+
+def test_the_cloud_does_not_take_a_silent_pilots_place_either():
+    from cloud_groups import hub_plan
+
+    on_hub = {'n1': {'wgKey': 'k', 'email': 'o@x.com'}}
+    assert hub_plan({}, on_hub)['remove'] == ['n1']
+    plan = hub_plan({}, on_hub, silent={'n1'})
+    assert plan['remove'] == [] and plan['wait'] == ['n1']
+
+
 def test_who_flies_is_said_while_the_group_is_being_changed(tmp_path, monkeypatch):
     """The group calls the hub under its lock and the hub asks this under its own: never the two waiting for each other."""
     state, *_ = wg_group(tmp_path, monkeypatch)
@@ -128,7 +194,7 @@ def test_who_flies_is_said_while_the_group_is_being_changed(tmp_path, monkeypatc
 def test_the_station_asks_the_group_before_an_update_and_before_the_tunnel():
     source = startup_text()
     assert 'wireguard_hub.others_fly = group.others_fly' in source
-    assert 'group.others_fly)' in source.split('addUpdateBlocker', 1)[1]
+    assert 'group.why_others)' in source.split('addUpdateBlocker', 1)[1]
 
 
 def test_a_flight_kept_over_a_restart_never_holds_longer_than_a_fresh_one(tmp_path, monkeypatch):
@@ -144,3 +210,165 @@ def test_a_flight_kept_over_a_restart_never_holds_longer_than_a_fresh_one(tmp_pa
     assert again.others_flying() == 'Орел'
     now[0] += FLIGHT_HOLD + 1
     assert again.others_flying() == ''
+    now[0] += who_flies.FLIGHT_S - 60
+    last = GroupServerState(tmp_path / 'g.json', vault=vault, clock=lambda: now[0])
+    assert last.others_flying() == '' and last.silent_nodes(), 'cut once: a later load does not start it anew'
+    now[0] += 60
+    assert GroupServerState(tmp_path / 'g.json', vault=vault, clock=lambda: now[0]).silent_nodes() == set()
+
+
+def test_the_last_word_of_a_flight_outlives_the_server(tmp_path, monkeypatch):
+    """Second review of PR 1098: it was only in memory, so a group this station is not on never had it."""
+    from test_group_server import FakeVault
+
+    now, vault, writes = [5000.0], FakeVault(), []
+    state, *_ = wg_group(tmp_path, monkeypatch, clock=lambda: now[0], vault=vault)
+    write = group_server.write_json_atomic
+    monkeypatch.setattr(group_server, 'write_json_atomic', lambda *a, **k: writes.append(1) or write(*a, **k))
+    load = lambda: GroupServerState(tmp_path / 'g.json', vault=vault, clock=lambda: now[0])  # noqa: E731
+    orel = orel_flies(state)
+    writes.clear()
+    for _ in range(120):  # ten minutes in the air
+        now[0] += 5
+        state.flight(orel, 'cam', True)
+    assert 9 <= len(writes) <= 10, 'not at every word'
+    now[0] += 120
+    assert load().silent_nodes() == {orel}
+    state.flight(orel, 'cam', True)
+    state.flight(orel, 'cam', False)
+    assert load().silent_nodes() == set(), 'landed'
+
+    def full(*_a, **_k):
+        raise OSError('disk full')
+
+    monkeypatch.setattr(group_server, 'write_json_atomic', full)
+    assert state.flight(orel, 'cam', True)[0] == 200, 'a full disk refuses nobody his camera'
+
+
+@contextmanager
+def over_http(state, who):
+    """The group's server as its stations reach it: -> post(path, body), asked by ``who``."""
+    handler = group_server.make_handler(state, lambda _address: who)
+    server = ThreadingHTTPServer(('127.0.0.1', 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield lambda path, body: http_json('POST', f'http://127.0.0.1:{server.server_port}{path}', body)[0]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def kept_on_the_hub(state, orel):
+    plan = cloud_groups.hub_plan({}, state.station_nodes(), state.flying_nodes(), silent=state.silent_nodes())
+    return (
+        not state.remove(orel) and not state.remove_pilot('o@x.com') and plan['wait'] == [orel] and not plan['remove']
+    )
+
+
+def test_on_a_weak_link_requests_without_the_flight_word_are_no_landing(tmp_path, monkeypatch):
+    """Third review of PR 1098: 50 s of them, and the pilot was taken off the hub in the air."""
+    now, mono = [5000.0], [100.0]
+    monkeypatch.setattr(group_server.time, 'monotonic', lambda: mono[0])
+    state, *_ = wg_group(tmp_path, monkeypatch, clock=lambda: now[0])
+    orel = orel_flies(state)
+    with over_http(state, orel) as post:
+        for _ in range(0, who_flies.FLIGHT_S - 30, 30):  # the last word is FLIGHT_HOLD old when its lock ends
+            now[0], mono[0] = now[0] + 30, mono[0] + 30
+            assert post('/v1/me/station', {'stationName': 'Поле'}) == 200 and orel in state.stations_alive()
+            assert state.flying_nodes() == {orel} or state.silent_nodes() == {orel}
+        assert kept_on_the_hub(state, orel)
+    now[0] += 60
+    assert state.silent_nodes() == set() and state.remove(orel), 'not for ever'
+
+
+@pytest.mark.parametrize('gap', [10, 40, 120])
+def test_a_station_started_anew_in_the_air_is_not_a_landed_one(tmp_path, monkeypatch, gap):
+    now, mono = [5000.0], [100.0]
+    monkeypatch.setattr(group_server.time, 'monotonic', lambda: mono[0])
+    state, *_ = wg_group(tmp_path, monkeypatch, clock=lambda: now[0])
+    orel = orel_flies(state)
+    with over_http(state, orel) as post:
+        assert post('/v1/me/station', {'stationName': 'Поле'}) == 200
+        now[0], mono[0] = now[0] + gap, mono[0] + gap
+        for _ in range(0, 300, 5):  # back, and five minutes without its camera
+            assert post('/v1/me/station', {'stationName': 'Поле'}) == 200
+            now[0], mono[0] = now[0] + 5, mono[0] + 5
+        assert state.flying_nodes() == set() and state.silent_nodes() == {orel} and kept_on_the_hub(state, orel)
+        assert post('/v1/flight', {'cameraId': 'cam', 'active': True}) == 200 and state.flying_nodes() == {orel}
+
+
+@pytest.mark.parametrize('silence', [5, 300])
+def test_his_own_word_that_the_flight_ended_ends_it_at_once(tmp_path, monkeypatch, silence):
+    now = [5000.0]
+    state, *_ = wg_group(tmp_path, monkeypatch, clock=lambda: now[0])
+    orel = orel_flies(state)
+    now[0] += silence
+    with over_http(state, 'somebody') as post:
+        post('/v1/flight', {'cameraId': 'cam', 'active': False})
+    assert kept_on_the_hub(state, orel), 'only his own'
+    with over_http(state, orel) as post:
+        assert post('/v1/flight', {'cameraId': 'cam', 'active': False}) == 200
+    assert state.flying_nodes() == state.silent_nodes() == set() and state.remove(orel)
+
+
+@pytest.fixture
+def owner_with_orel(tmp_path, monkeypatch):
+    """The group's server with one member station on its hub."""
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    group, hub = wg_runtime(tmp_path, monkeypatch, account)
+    group.start()
+    assert account.createAccount('owner', 'Сокіл', 's@x.com', '', 'Схід') == ''
+    group.setUp(account.lastCreatedId, 'sokil-pass')
+    orel = orel_flies(group._state)
+    group._state.flight(orel, 'cam', False)
+    assert hub.station_of('10.47.0.2') == orel
+    return group, account, hub, orel
+
+
+def test_a_hub_that_did_not_let_the_stations_go_is_said_and_the_account_stays(owner_with_orel):
+    """Third review of PR 1098: the error was swallowed, the account went and its stations stayed on the hub."""
+    group, account, hub, orel = owner_with_orel
+    hub._backend.ok, sent = False, hub._backend.requests
+    assert group.leaveAllServers() and group.leaveError == group_server.NOT_CLEARED and account.servers
+    hub._backend.ok = True
+    sent.clear()
+    assert group.leaveAllServers() and group.leaveError == '' and account.servers == []
+    assert sent and twh.key(5) not in sent[-1], 'the second press went on with the hub'
+
+
+def test_a_hub_that_never_answers_keeps_nobody_for_ever(owner_with_orel, monkeypatch):
+    group, account, hub, _orel = owner_with_orel
+
+    def broken(*_a, **_k):
+        raise OSError('disk')
+
+    monkeypatch.setattr(hub, 'set_lobby', broken)
+    assert group.leaveAllServers() and group.leaveError == group_server.NOT_CLEARED and account.servers
+    assert group.leaveAllServers() and group.leaveError == '' and account.servers == []
+
+
+def test_a_flight_that_begins_while_the_groups_go_stops_it_there(owner_with_orel, monkeypatch):
+    group, account, hub, orel = owner_with_orel
+    assert account.setPassword('', 'sokil-pass') == '' and account.createServer('owner', 'Захід') == ''
+    west = next(s['id'] for s in account.servers if s['id'] != account.activeId)
+    east = account.activeId
+    done, real = [], GroupServerState.delete_group
+
+    def delete(state, **kw):
+        why = real(state, **kw)
+        done.append(why)
+        if len(done) == 1:
+            group._state.flight(orel, 'cam', True)  # he takes off while the first group leaves the hub
+        return why
+
+    monkeypatch.setattr(GroupServerState, 'delete_group', delete)
+    server = group._server = SimpleNamespace(shutdown=lambda: done.append('server'))
+    assert group.leaveAllServers() and 'летить Орел' in group.leaveError
+    assert done == ['', group.leaveError] and group._server is server, 'he can still say that he has landed'
+    assert (
+        hub.station_of('10.47.0.2') == orel
+        and group._state.ready
+        and {s['id'] for s in account.servers} == {east, west}
+    )
+    group._state.flight(orel, 'cam', False)
+    assert group.leaveAllServers() and group.leaveError == '' and done[-1] == 'server' and account.servers == []

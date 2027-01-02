@@ -45,6 +45,7 @@ def wg_runtime(tmp_path, monkeypatch, account, state_path='group-server.json', *
     monkeypatch.setattr(group_server, 'WIREGUARD_HUB', hub)
     group = GroupRuntime(account, tmp_path / state_path if state_path else None, serve=False, run_async=False, **kw)
     group.wireguard_hub = hub
+    group._listening_from = -1e9  # the station has been on for long: who flies is known
     return group, hub
 
 

@@ -4,7 +4,7 @@ video presets, key frames, «Захист від втрат», night, picture-in
 
 import camera_inspect
 import camera_setup
-
+import group_in_air
 import low_latency_player
 import push_video
 import video_presets
@@ -369,7 +369,7 @@ def build(rt):
         # the hub, the group's server and the router's port go away with the station.
         return not (
             account.inFlight
-            or group.others_fly()
+            or group.why_others()
             or drone_armed()
             or rt.camera_flash.busy
             or any(camera_reflash.busy(item['id']) for item in d.items)
@@ -378,7 +378,7 @@ def build(rt):
     rt.restart_allowed = restart_allowed
     account.droneArmed = drone_armed
     account.droneSilent = armed_drone.silent
-    account.othersFly = group.others_fly
+    account.othersFly = group.why_others
     cloud = CloudAccount(
         account,
         StationData(account, d, s, camera_passwords, cloud_vault, invite=lambda: group.inviteCode),
@@ -467,7 +467,8 @@ def build(rt):
     d.changed.connect(group.cloud_cameras.soon)
     d.deviceForgotten.connect(group.cloud_cameras.forgotten)
     # «Видалити акаунт назавжди»: this PC's part of the account's groups comes down with it.
-    cloud.on_delete = group.leave_all_job
+    cloud.on_delete, account.let_go = group.leave_all_job, group.let_go
+    cloud.before_delete, cloud.before_leave = group.account_flies, group.flies_now
     from starlink_runtime import StarlinkRuntime
 
     dish_shell = camera_passwords.shell_opener(ACCOUNT_DATA / 'camera_known_hosts')
@@ -619,7 +620,13 @@ def build(rt):
     fc_port_bridge.agent_on = lambda: camera_agent.enabled
     # Another station flies the camera: this one logs in to it only for what it cannot watch without.
     camera_agent.group_flown = group.flying_now
+    # A group of this PC the station is not on goes only when none of its cameras is flown over this PC's hub.
+    group.ask_camera = lambda address: group_in_air.ask_camera(address, dish_shell, camera_agent.own_id())
     armed_drone.elsewhere.only_watches = camera_agent.video_elsewhere  # a drone only watched here is not ours
+    # A camera that has only just started names nobody: that is no word about a pilot.
+    armed_drone.elsewhere.flown_elsewhere = lambda c: (
+        camera_agent.flown_word(c) == 'fresh' and not camera_agent.flown_unsure(c)
+    )
     camera_agent.group_unsure = group.flyer_unknown
     connections.listed_elsewhere = camera_agent.listed_elsewhere
     connections.leave_alone = fc_link.leave_alone = camera_prepare.leave_alone = camera_agent.leave_alone
@@ -902,5 +909,5 @@ def build(rt):
     # The camera would stay half written (O18); «working» is one step's state, both end by their own time limits.
     s.addUpdateBlocker('прошивається камера', lambda: rt.camera_flash.busy or camera_reflash.writing())
     # Their drone's link and the handover go over this PC (audit 2026-12-31, U1).
-    s.addUpdateBlocker('летить інша станція групи (або це ще перевіряється)', group.others_fly)
+    s.addUpdateBlocker('летить інша станція групи (або це ще перевіряється)', group.why_others)
     publish(rt, locals())

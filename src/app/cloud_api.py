@@ -15,6 +15,7 @@ import secrets
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
@@ -67,6 +68,19 @@ class Session:
         return "Session(%r)" % self.email
 
 
+class Answer(dict):
+    """An answer of the cloud; ``clock``: the cloud's own time as it was given, None when it was not said."""
+
+    clock = None
+
+
+def _date(headers):
+    try:
+        return parsedate_to_datetime(headers.get("Date")).timestamp()
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return None
+
+
 def http(method, url, body=None, token="", timeout=TIMEOUT_S, headers=None):
     """(status, answer). Offline when there is no answer at all."""
     data = None if body is None else json.dumps(body).encode("utf-8")
@@ -78,9 +92,9 @@ def http(method, url, body=None, token="", timeout=TIMEOUT_S, headers=None):
     try:
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - the build's own address
-                status, raw = response.status, response.read(MAX_ANSWER)
+                status, said, raw = response.status, response.headers, response.read(MAX_ANSWER)
         except urllib.error.HTTPError as error:
-            status, raw = error.code, error.read(MAX_ANSWER)
+            status, said, raw = error.code, error.headers, error.read(MAX_ANSWER)
     except (OSError, ValueError, http_client.HTTPException) as error:
         # urllib wraps only what failed before the whole request was out (URLError); a lost answer comes as it is.
         raise Offline(sent=not isinstance(error, urllib.error.URLError)) from error
@@ -90,6 +104,8 @@ def http(method, url, body=None, token="", timeout=TIMEOUT_S, headers=None):
         answer = None
     if not isinstance(answer, dict):
         raise Offline()  # a captive portal or a broken gateway, not our worker
+    answer = Answer(answer)
+    answer.clock = _date(said)
     return status, answer
 
 
@@ -97,12 +113,14 @@ class CloudClient:
     def __init__(self, url: str, transport=http):
         self.url = str(url).rstrip("/")
         self._http = transport
+        self.clock = None  # the cloud's own time of its last answer
 
     def _call(self, method, path, body=None, token="", headers=None):
         if headers:
             status, answer = self._http(method, self.url + path, body, token, headers=headers)
         else:
             status, answer = self._http(method, self.url + path, body, token)
+        self.clock = getattr(answer, "clock", None)
         if status != 200:
             error = CloudError(str(answer.get("error") or "server"))
             error.answer = answer

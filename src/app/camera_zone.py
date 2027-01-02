@@ -53,10 +53,10 @@ from __future__ import annotations
 import threading
 import time
 
-from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
-
+import encoder_access
 from camera_agent import ZONE_ARM, ZONE_LOCK
 from number_utils import clamp as _clamp
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 PATH = "/api/v1/zone"
 POLL_MS = 3000
@@ -518,7 +518,7 @@ class CameraZone(QObject):
                 self._cam = self._cam_held = False
                 self._tell_tracking()
             self.changed.emit()
-        if not host or not self._agent.runs_ours_at(host):
+        if not encoder_access.may_ask(self._agent, host):
             self._fresh = True  # gone (the link, the agent): its first answer back is a reconnect
             if self._state is not None:
                 self._state = None

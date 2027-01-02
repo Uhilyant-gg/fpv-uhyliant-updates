@@ -99,6 +99,17 @@ def test_changing_the_password_keeps_the_data(local_cloud):
         client.login(EMAIL, PASSWORD)
 
 
+def test_an_answer_carries_the_clouds_own_clock(local_cloud):
+    import time
+
+    client = cloud_api.CloudClient(local_cloud.url)
+    assert client.clock is None
+    with pytest.raises(cloud_api.CloudError):
+        client.login(EMAIL, "nobody has this one")
+    assert abs(client.clock - time.time()) < 60
+    assert cloud_api._date({}) is None and cloud_api._date({"Date": "soon"}) is None
+
+
 def test_no_answer_is_offline():
     client = cloud_api.CloudClient("http://127.0.0.1:1")
     with pytest.raises(cloud_api.Offline) as nothing:
