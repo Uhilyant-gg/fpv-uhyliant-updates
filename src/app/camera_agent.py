@@ -3598,15 +3598,22 @@ class CameraAgent(QObject):
 
     def _heard_hello(self, host, hello):
         """The camera called: it heard nothing from the station for a while (or keeps this path open). The path it
-        called from works camera → station; the station moves there at once when the one in use is silent."""
+        called from works camera → station; the station moves there at once when the one in use is silent.
+
+        After a cut of every path the camera calls on all of them in one moment: the slower one's call, 40 ms after the
+        one in use had called too, took the commands away for seconds, or to and fro. Both called = the answers decide
+        (_choose_path, at the next request)."""
         if not host or not self._session:
             return
         # Only a newer call than any heard in this session: a copy played back from elsewhere moves nothing.
         if hello["seq"] <= self._hello_seq:
             return
         self._hello_seq = hello["seq"]
-        self._path(host)["hello"] = time.monotonic()
-        if host != self._host and self._silent_for() >= PATH_SILENT_S and self._path_allowed(host):
+        now = time.monotonic()
+        self._path(host)["hello"] = now
+        if host == self._host or now - self._path(self._host)["hello"] <= PATH_FRESH_S:
+            return
+        if self._silent_for() >= PATH_SILENT_S and self._path_allowed(host):
             self._move_to(host, "камера сама знайшла станцію")
 
     def _silent_for(self) -> float:
@@ -3690,7 +3697,11 @@ class CameraAgent(QObject):
 
     def _choose_path(self):
         """The one in use silent and another answered (or the camera called from it): moved there at once. Both
-        answer: the clearly quicker one (median of its last delays), at most once per PATH_HOLD_S."""
+        answer: the clearly quicker one (median of its last delays), at most once per PATH_HOLD_S.
+
+        A path the camera only called from is one it is heard on, maybe not one that takes the commands: its delays are
+        of long ago. It is the last choice when the one in use is silent, and never «the quicker one» (the commands went
+        every 10 s into a path that was dead station → camera)."""
         if not self._session:
             return
         now = time.monotonic()
@@ -3704,15 +3715,18 @@ class CameraAgent(QObject):
         }
         if not fresh:
             return
+        answered = {h: p for h, p in fresh.items() if now - p["at"] <= PATH_FRESH_S}
         if self._silent_for() >= PATH_SWITCH_S:
-            best = min(fresh, key=lambda h: _median(fresh[h]["rtt"]) if fresh[h]["rtt"] else 1e9)
+            if not answered and now - self._path(self._host)["hello"] <= PATH_FRESH_S:
+                return  # the camera called from the one in use too: this request goes both ways, the answers decide
+            best = min(fresh, key=lambda h: (h not in answered, _median(fresh[h]["rtt"]) if fresh[h]["rtt"] else 1e9))
             self._move_to(best, "шлях до камери змінився")
             return
         mine = self._paths.get(self._host, {}).get("rtt") or []
         if len(mine) < PATH_SAMPLES or now - self._moved_at < PATH_HOLD_S:
             return
         ours = _median(mine)
-        quick = {h: _median(p["rtt"]) for h, p in fresh.items() if len(p["rtt"]) >= PATH_SAMPLES}
+        quick = {h: _median(p["rtt"]) for h, p in answered.items() if len(p["rtt"]) >= PATH_SAMPLES}
         if not quick:
             return
         best = min(quick, key=quick.get)
