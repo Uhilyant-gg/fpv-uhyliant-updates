@@ -2256,6 +2256,11 @@ def test_a_list_that_the_task_did_not_take_goes_again(pc):
         first.directTick()
         now[0] += 1
     assert len(sent) == 2 and key(1) in pc.tunnel.requests[-1]
+    first._backend.apply, first._say_list = lambda text: sent.append(text) or (False, "task refused"), True
+    for _ in range(600):
+        first.directTick()
+        now[0] += 1
+    assert len(sent) <= 2 + 14, "a task that never takes it is asked ever rarer"
 
 
 def test_a_flight_whose_sign_cannot_be_written_is_known_by_its_mark(pc):

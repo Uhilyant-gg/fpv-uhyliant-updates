@@ -65,17 +65,17 @@ Popup {
  // «Авто» (the station picks the way, ↑↓ is its order) or «Вручну» (one chosen way): the same switch as the backend's.
  readonly property bool autoKnown: ours && typeof connectionsRuntime.autoFor === "function"
  readonly property bool autoOn: autoKnown && (connectionsRuntime.statuses, connectionsRuntime.selected, connectionsRuntime.autoFor(deviceId))
- function setAutoMode(on) { if (on) hubFor = ""; if (autoKnown && on !== autoOn) connectionsRuntime.setAuto(deviceId, on) }
+ function setAutoMode(on) { if (on) hubDrop(); if (autoKnown && on !== autoOn) connectionsRuntime.setAuto(deviceId, on) }
  readonly property bool hubKnown: typeof wireguardHub !== "undefined" && wireguardHub !== null
  // The pilot's choice, as on the home card's chips (never automatic).
  function choose(kind) {
-  hubFor = ""  // another choice: the camera does not go over when a setup ends
-  if (kind === "cloud" && hubKnown && wireguardHub.state === "installing") { hubFor = deviceId; return }
+  hubDrop()  // another choice: the camera does not go over when a setup ends
+  if (kind === "cloud" && hubKnown && wireguardHub.state === "installing") { hubWait(); return }
   if (kind === "cloud" && hubKnown && hubOff() && wireguardHub.canInstall) {
    // Another station's hub: whose it is and what the press takes from it is said first. The only way back to the
    // tunnel for a station without a group.
    if (wireguardHub.kept === true) { confirmHub = true; return }
-   hubFor = deviceId
+   hubWait()
    wireguardHub.setUpAlone()
    if (wireguardHub.state !== "installing") hubMoved()
    return
@@ -103,6 +103,11 @@ Popup {
  property bool confirmHub: false
  // The camera that goes over to WireGuard once the setup is done: never before, it would be left on a dead network.
  property string hubFor: ""
+ // Its network and «Авто» at the press: changed since then (on the home card too) = that later choice stays.
+ property string hubWay: ""
+ function wayOf(id) { return String((connectionsRuntime.selected || {})[id] || "") + (autoKnown && connectionsRuntime.autoFor(id) ? " auto" : "") }
+ function hubWait() { hubFor = deviceId; hubWay = wayOf(deviceId) }
+ function hubDrop() { hubFor = ""; confirmHub = false }
  property bool hubTried: false  // a setup begun here came to nothing
  // Nothing here to fly over: also after a failed try, else there is no second one.
  function hubOff() { return wireguardHub.state === "absent" || (wireguardHub.state === "failed" && (wireguardHub.kept === true || hubTried)) }
@@ -118,6 +123,7 @@ Popup {
   confirmHub = false
   // A flight opened since the press: its video is never sent another way by a setup that ended.
   if (typeof account !== "undefined" && account && account.inFlight) return
+  if (wayOf(id) !== hubWay) return
   connectionsRuntime.select(id, "cloud")
  }
  Connections { target: root.hubKnown ? wireguardHub : null; function onChanged() { root.hubMoved() } }
@@ -657,9 +663,9 @@ Popup {
      WindowButton {
       objectName: "cameraHubYes"; text: "Налаштувати WireGuard"
       enabled: root.hubFor === ""
-      onClicked: { root.hubFor = root.deviceId; if (!wireguardHub.setUp(hubAsk.title)) root.hubFor = "" }
+      onClicked: { root.hubWait(); if (!wireguardHub.setUp(hubAsk.title)) root.hubFor = "" }
      }
-     WindowButton { objectName: "cameraHubNo"; text: "Скасувати"; primary: true; onClicked: { root.confirmHub = false; root.hubFor = "" } }
+     WindowButton { objectName: "cameraHubNo"; text: "Скасувати"; primary: true; onClicked: root.hubDrop() }
      Item { Layout.fillWidth: true }
     }
    }

@@ -820,7 +820,7 @@ HUB_GONE_S = 3  # not this station's hub for so long = another one took it
 TUNNEL_LEFT_S = 30
 # A drone flown past the tunnel that is not heard there for so long may be on its way into it: its place is made ready.
 OUTSIDE_LOST_S = 5
-LIST_AGAIN_S = 5  # a list that waited and was not taken by the tunnel's task is sent again
+LIST_AGAIN_S, LIST_RARE_S = 5, 60  # a list that waited and was not taken by the tunnel's task goes again, ever rarer
 SETUP_ELSEWHERE_TEXT = (
     "Інша станція цього ПК саме зараз налаштовує WireGuard. Дочекайтеся, поки вона закінчить, і натисніть ще раз."
 )
@@ -1484,7 +1484,8 @@ class WireGuardHub(QObject):
         self._held_for_other = self._told_held = False  # a list waits for the landing of another station of this PC
         self._held = False  # such a list waits for the landing
         self._outside_at = None  # when that flight was last heard past the tunnel (None: not, or it is over it)
-        self._say_at = -1e18  # when such a list may be sent again (the tunnel's task did not take it)
+        # When such a list may be sent again (the tunnel's task did not take it), and the pause after that.
+        self._say_at, self._say_pause = -1e18, LIST_AGAIN_S
         self._say_list = False  # this flight came back to the tunnel: another account's list may be in it
         self._own_at, self._was_own = -1e18, None  # when this station's hub was seen last (_watch_owner)
         self._was_kept = False  # was the hub here another station's at the last heartbeat (_watch_owner)
@@ -2088,9 +2089,12 @@ class WireGuardHub(QObject):
             try:
                 if again:
                     self._held = self._held_for_other = False
-                    self._say_list, self._say_at = True, self._clock() + LIST_AGAIN_S
+                    self._say_list, self._say_at = True, self._clock() + self._say_pause
+                    self._say_pause = min(2 * self._say_pause, LIST_RARE_S)
                     taken, why = self._apply()
                     self._say_list = not taken and why != "in flight"  # («in flight» waits by its own flag)
+                    if not self._say_list:
+                        self._say_at, self._say_pause = -1e18, LIST_AGAIN_S
                 if self._direct.due():
                     moved = self._direct.tick()
                     self._knock_hub()

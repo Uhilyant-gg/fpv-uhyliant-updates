@@ -316,6 +316,24 @@ for other in ('cameraLinkChoice-local', 'cameraLinkMode-auto'):
     assert 'cloud' not in chosen, (other, chosen)
     AUTO['on'] = False; objs['connectionsRuntime'].changed.emit()
     del chosen[:]
+# … also when it was picked past this window (the home card), here or by «Авто».
+for change in (lambda: selected.update(c1='static'), lambda: AUTO.update(on=True)):
+    steps('absent')
+    item('cameraLinkChoice-cloud').clicked.emit()
+    change()
+    steps('ready')
+    assert chosen == [], chosen
+    AUTO['on'] = False; selected['c1'] = 'local'; objs['connectionsRuntime'].changed.emit()
+# The question about another station's hub goes with the choice: nothing is said over a hub that works.
+set_hub(state='absent', kept=True)
+item('cameraLinkChoice-cloud').clicked.emit()
+item('cameraHubYes').clicked.emit()
+steps('installing')
+item('cameraLinkChoice-local').clicked.emit()
+set_hub(kept=False)
+steps('ready')
+assert chosen == ['local'] and not visible('cameraHubAsk')
+del chosen[:]
 steps('absent')
 item('cameraLinkChoice-cloud').clicked.emit()
 item('cameraLinkChoice-local').clicked.emit()
