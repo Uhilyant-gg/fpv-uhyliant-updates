@@ -350,14 +350,18 @@ def agent_guard(me: str, name: str, control: bool, left: str = "", known: str = 
     F2: what the camera said in an earlier login no longer counts). It ends the command (GUARD_REFUSED, «uh_refused=…»):
 
     * foreign: an agent runs there that another station started. Except ``left``: that station's own agent, still marked
-      as parked on the ground, whose station has been silent (the caller saw that); ``known`` ("*" = whoever): this
-      station is that agent's pilot by now, only the note about it was lost;
+      as parked on the ground, whose station has been silent (the caller saw that). The agent's own word counts first
+      (PILOT_NOTE: it names its pilot at once; the session's owner is written over a login of the new pilot's, and what
+      the caller knew is as old as this login). ``known`` ("*" = whoever): this station was told to be that agent's pilot
+      and the note about it may be lost; only for an agent that says no such word (before 2.1.54);
     * armed: another station's fresh note says its drone is armed;
     * starting: another station is starting its agent there right now.
 
     control=True (this station's own controls come back after a camera restart in flight) looks only at agents that may
     steer: the image's own agent steers nothing, and a reader's note says «armed» about this very flight."""
     import shlex
+
+    from camera_outgoing import PILOT_FRESH_S, PILOT_NOTE
 
     head = " ".join(
         f"{k}={shlex.quote(v)}"
@@ -369,11 +373,17 @@ def agent_guard(me: str, name: str, control: bool, left: str = "", known: str = 
         'uh_v() { sed -n "s/^$1=//p" "$2" 2>/dev/null | tail -n 1; }; '
         "uh_young() { case \"$1\" in ''|*[!0-9]*) return 1;; esac; [ $((uh_now - $1)) -le $2 ]; }; "
         "uh_now=$(cut -d. -f1 /proc/uptime); "
-        f'if [ -n "$({STEERING_PIDS if control else AGENT_PIDS})" ] && [ "$uh_known" != "*" ]; then '
+        f'if [ -n "$({STEERING_PIDS if control else AGENT_PIDS})" ]; then '
+        f"uh_p=$(uh_v pilot {PILOT_NOTE}); uh_young \"$(uh_v at {PILOT_NOTE})\" {PILOT_FRESH_S} || uh_p=; "
+        f"grep -q '^pilot=' {PILOT_NOTE} 2>/dev/null && uh_known=; "
+        f'if [ -n "$uh_p" ] && [ "$uh_p" != "$uh_me" ]; then '
+        f'[ "$uh_p" = "$uh_left" ] && [ "$(uh_v control {SESSION})" = 0 ] || uh_no foreign; '
+        # «0» is every station without a secret of its own: the session's name tells them apart
+        'elif { [ -z "$uh_p" ] || [ "$uh_p" = 0 ]; } && [ "$uh_known" != "*" ]; then '
         f"uh_o=$(uh_v owner {SESSION}); uh_n=$(uh_v owner_name {SESSION}); uh_w=${{uh_o:-$uh_n}}; "
         'if [ -n "$uh_w" ] && [ "$uh_o" != "$uh_me" ] && { [ -n "$uh_o" ] || [ "$uh_n" != "$uh_name" ]; } '
         '&& [ "$uh_w" != "$uh_known" ]; then '
-        f'[ "$uh_w" = "$uh_left" ] && [ "$(uh_v control {SESSION})" = 0 ] || uh_no foreign; fi; fi; '
+        f'[ "$uh_w" = "$uh_left" ] && [ "$(uh_v control {SESSION})" = 0 ] || uh_no foreign; fi; fi; fi; '
     )
     if not control:
         text += (

@@ -76,6 +76,37 @@ def test_guard_another_stations_agent(cam):
     assert cam.guard() == "foreign" and cam.guard(left=ID_A) == ""
 
 
+def test_guard_the_agents_own_word_comes_first(cam):
+    """Who its pilot is, the agent says at once; the session's owner is written over a later login of the new pilot's."""
+    cam.agent(21, STEERS)
+
+    def word(pilot, at=999):
+        cam.file("uhagent.armed", f"armed=u\nat={at}\nfly=1\npilot={pilot}\n")
+
+    a, b = {"me": ID_A, "name": "ПК А"}, {"me": ID_B, "name": "ПК Б"}
+    cam.file("uhagent.session", SESSION_A)
+    for control in (True, False):
+        word(ID_B)
+        assert cam.guard(**a, control=control) == cam.guard(**a, control=control, known="*") == "foreign", "B flies"
+        assert cam.guard(**b, control=control) == "", "B's own note was lost: still its agent"
+        for silent in (("",), (ID_B, 990)):
+            word(*silent)
+            assert cam.guard(**a, control=control) == "" and cam.guard(**b, control=control, known="*") == "foreign"
+    # Parked on the ground and silent for 10 s: the agent names its station for 20 s, another one may replace it already.
+    word(ID_A)
+    assert cam.guard(**b, left=ID_A) == "foreign", "not parked"
+    cam.file("uhagent.session", SESSION_A.replace("control=2", "control=0"))
+    assert cam.guard(**b, left=ID_A) == "" and cam.guard(**b) == "foreign"
+    # Stations without a secret of their own are all «0»: the name tells them apart.
+    cam.file("uhagent.session", "control=2\nowner_name=ПК А\n")
+    word("0")
+    assert cam.guard(me="0", name="ПК Б") == "foreign" and cam.guard(me="0", name="ПК А") == ""
+    # An agent from before 2.1.54 says nothing of it: what the caller knew counts.
+    cam.file("uhagent.session", SESSION_A)
+    cam.file("uhagent.armed", "armed=0\nat=999\n")
+    assert cam.guard(**b, known="*") == "" and cam.guard(**b) == "foreign"
+
+
 def test_guard_without_credential_manager_names_count(cam):
     cam.file("uhagent.session", "control=0\nowner_name=ПК А\nstarted=40\n")
     cam.agent(21, STEERS)

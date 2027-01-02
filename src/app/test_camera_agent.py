@@ -670,6 +670,24 @@ def test_a_login_that_comes_after_the_quit_does_nothing_on_the_camera(tmp_path, 
     assert _ran(shell) == ([] if late else [ca.PARK if parks else ca.STOP])
 
 
+@pytest.mark.parametrize("late", ("", "the station quit", "another station may have it"))
+def test_a_login_too_late_after_another_camera_was_opened_does_nothing(tmp_path, monkeypatch, late):
+    agent, shell, *_ = make(tmp_path)
+    agent._ensure()
+    shell.ran.clear()
+    waiting = []
+    agent._run = lambda work, *_: waiting.append(work)
+    agent._stop_on_camera("drop")
+    if late == "the station quit":
+        agent.closing_over()
+    elif late:
+        now = time.monotonic() + ca.PARKED_S
+        monkeypatch.setattr(ca.time, "monotonic", lambda: now)
+    for work in waiting:
+        work()
+    assert len(waiting) == 1 and _ran(shell) == ([] if late else [ca.STOP])
+
+
 def test_station_refuses_unsafe_or_impossible(tmp_path):
     agent, shell, *_ = make(tmp_path, armed=True)
     agent.setEnabled(True)
