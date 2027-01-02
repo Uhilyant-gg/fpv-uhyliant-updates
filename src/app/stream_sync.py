@@ -204,7 +204,8 @@ class StreamSync:
             other = "second" if role == "main" else "main"
             cam = self.camera_ts(role, real_ts) if real_ts is not None else None
             if cam is not None:
-                self._lags[role].append(due - self._seconds(cam))
+                # A frame whose moment has passed is shown now, not then.
+                self._lags[role].append(max(due, now) - self._seconds(cam))
             want = 0.0
             mine, theirs = self._lags[role], self._lags[other]
             seen = self._last[other]

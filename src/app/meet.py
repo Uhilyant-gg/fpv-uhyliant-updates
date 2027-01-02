@@ -258,7 +258,12 @@ class Client:
         status, body = self._call("GET", f"/v1/where/{record_id}")
         import flight_recorder
 
-        flight_recorder.event("meet", "uh-meet: запис камери прочитано" if status == 200 else "uh-meet", status=status)
+        text = {
+            200: "uh-meet: запис камери прочитано",
+            404: "uh-meet: запис ще не опубліковано",  # expected: this camera never wrote one there
+            0: "uh-meet не відповів",
+        }.get(status, "uh-meet відповів з помилкою")
+        flight_recorder.event("meet", text, status=status)
         return status, (body if status == 200 and isinstance(body, dict) else None)
 
     def turn(self, record_id: str, token: str, ttl: int = 0) -> tuple[int, dict | None]:

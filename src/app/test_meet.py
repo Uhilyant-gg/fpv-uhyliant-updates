@@ -863,3 +863,20 @@ def test_while_the_token_cannot_be_read_the_hub_publishes_nothing_and_tells_no_c
     right = meet.hub_id_for(HUB, "k" * 48)
     assert h.meet_id() == right and right in server.records and h.settled() and h.signature()
     assert f"meet_hub={right}" in h.camera_config("cam-1", key(7))
+
+
+@pytest.mark.parametrize(
+    "status, text",
+    [(200, "прочитано"), (404, "ще не опубліковано"), (0, "не відповів"), (503, "відповів з помилкою")],
+)
+def test_the_flight_journal_says_what_the_answer_means(monkeypatch, status, text):
+    """A camera that never published its record (404) is an expected answer, not a bare «uh-meet 404» like a fault."""
+    import flight_recorder
+
+    noted = []
+    monkeypatch.setattr(flight_recorder, "event", lambda ev, said="", **more: noted.append((ev, said, more)))
+    client = meet.Client(URL)
+    monkeypatch.setattr(client, "_call", lambda *a, **k: (status, {}))
+    client.get("a" * 32)
+    [(ev, said, more)] = noted
+    assert ev == "meet" and text in said and more == {"status": status}
