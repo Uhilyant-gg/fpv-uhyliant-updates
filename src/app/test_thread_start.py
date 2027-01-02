@@ -354,3 +354,39 @@ def test_a_refused_search_still_listens_once_there_is_memory(tmp_path, monkeypat
     no_memory.on = False
     assert wait_for(lambda: listened == [True]), "the flight's one listening search is not lost"
     link.setActive(False)
+
+
+# --- the screen's thread goes on at once while the new one works
+
+
+def test_a_busy_new_thread_does_not_hold_the_screen_s_thread():
+    """«Почати політ» starts 12 threads; each that worked at once kept Python's lock 5 ms and longer (O11)."""
+    stood, threads = [], []
+
+    def busy():
+        until = time.perf_counter() + 0.02
+        while time.perf_counter() < until:
+            pass
+
+    for _ in range(15):
+        thread = threading.Thread(target=busy, daemon=True)
+        before = time.perf_counter()
+        thread_start.start(thread)
+        stood.append(time.perf_counter() - before)
+        thread_start.join(thread)
+        threads.append(thread)
+    assert sorted(stood)[7] < 0.003, stood  # the middle one: this PC may be busy with something else
+    assert all("run" not in vars(thread) for thread in threads)
+
+
+def test_a_thread_started_by_another_one_begins_at_once():
+    seen = []
+
+    def outer():
+        inner = threading.Thread(target=lambda: None, daemon=True)
+        seen.append(thread_start.lets_go(inner) is inner and "run" not in vars(inner))
+
+    thread = threading.Thread(target=outer, daemon=True)
+    thread.start()
+    thread.join(2)
+    assert seen == [True]

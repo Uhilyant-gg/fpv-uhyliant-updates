@@ -473,7 +473,8 @@ class CameraPreparation(QObject):
         """A prepared camera on the home screen that the station can look at again (its password, its version)."""
         if item.get("archived") or self.needs(item) or not _private(self._host(item)):
             return False
-        if not (self._passwords.has_own(item.get("id", "")) or self._marks is not None):
+        # The marks first: a password is read from Windows' store, 31 times at one «Почати політ» (up to 403 ms, 2026-12-25).
+        if self._marks is None and not self._passwords.has_own(item.get("id", "")):
             return False
         return item.get("onboardingState", "ready") == "ready" and bool(
             (item.get("openipcIdentity") or {}).get("prepared")
