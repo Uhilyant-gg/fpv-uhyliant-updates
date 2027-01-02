@@ -766,3 +766,117 @@ def test_a_second_blink_right_after_the_restart_is_still_part_of_it():
     events = [{"t": 131, "kind": "camera-back", "data": back}]
     verdict = fv.build(samples, events, STARTED, 480)
     assert verdict["level"] == "ok", verdict["causes"]
+
+
+def test_a_sleeping_pc_is_named_and_is_no_freeze_of_the_station():
+    """Audit 2026-12-31, 8: the lid closed for 1200 s gave «Політ без проблем», or «станція на ПК підвисла на 1200 с»."""
+    for lag in ({}, {"guiLagMs": 1_200_000}):
+        for gone in (0, 5):
+            samples = flight(200)
+            for s in samples[100:]:
+                s["t"] += 1200
+            samples[100].update(lag)
+            lost(samples, 100, gone, verdictCode="pc-offline")
+            verdict = fv.build(samples, [], STARTED, 200)
+            texts = [c["text"] for c in verdict["causes"]]
+            assert len(texts) == 1 and verdict["level"] != "ok", texts
+            assert texts[0].startswith("21:01 — ПК спав або станція стояла: 20 хв без запису"), texts
+            assert verdict["noVideoS"] == gone
+            assert ("без відео 5 с" in texts[0]) is bool(gone)
+
+
+def test_a_sleep_in_the_middle_of_an_outage_is_not_its_length():
+    samples = flight(200)
+    lost(samples, 95, 10, verdictCode="pc-offline")
+    for s in samples[100:]:
+        s["t"] += 1200
+    verdict = fv.build(samples, [], STARTED, 200)
+    assert verdict["noVideoS"] == 10
+    assert [(o["seconds"], o["back"]["video"]) for o in verdict["recovery"]["outages"]] == [(10, 10)]
+
+
+def test_seconds_that_came_rarely_are_counted_by_their_time():
+    """Audit 2026-12-31, 10: a busy PC wrote one second of three; «Без відео 10 с» stood beside a break of 28 s."""
+    samples = [{"t": i * 3, "fps": 30, "lost": 20 <= i < 30, "armed": True} for i in range(100)]
+    verdict = fv.build(samples, [], STARTED, 300)
+    assert verdict["noVideoS"] == 30
+    assert [o["seconds"] for o in verdict["recovery"]["outages"]] == [30]
+    assert verdict["recovery"]["outages"][0]["back"] == {"video": 30}
+
+
+def test_a_pause_of_the_picture_beside_a_break_is_part_of_it():
+    """O34: the picture's pause at the edges of an outage was told again as «хоча втрат у мережі не було»."""
+    samples = lost(flight(), 100, 4, verdictCode="no-packets")
+    for i in (99, 104):
+        samples[i].update(frozenMs=900, lossPct=0)
+    texts = [c["text"] for c in fv.build(samples, [], STARTED, 480)["causes"]]
+    assert texts == ["21:01 — від камери не приходило відео (без відео 4 с)"]
+    samples[200].update(frozenMs=900, lossPct=0)  # one of its own is told as before
+    texts = [c["text"] for c in fv.build(samples, [], STARTED, 480)["causes"]]
+    assert len(texts) == 2 and "хоча втрат у мережі не було (пауз 0,9 с)" in texts[1]
+
+
+def test_the_part_another_station_flew_is_named():
+    """Audit 2026-12-31, 11: half a flight by another pilot was «Політ без проблем» without a word of it."""
+    samples = flight(300)
+    for s in samples[100:250]:
+        s["reader"] = True
+    verdict = fv.build(samples, [], STARTED, 300)
+    assert verdict["level"] == "ok"
+    assert [c["text"] for c in verdict["causes"]] == ["21:01 — дроном керувала інша станція (тривало 2 хв 30 с)"]
+
+
+def test_a_long_stutter_that_ends_in_an_outage_is_told():
+    """Review of PR 1094: 300 s of pauses were dropped whole for one lost second at their end."""
+    samples = lost(flight(), 400, 1, verdictCode="no-packets")
+    for i in range(100, 400):
+        samples[i].update(frozenMs=500, lossPct=0)
+    texts = [c["text"] for c in fv.build(samples, [], STARTED, 480)["causes"]]
+    assert any("хоча втрат у мережі не було (пауз 2 хв 30 с)" in text for text in texts), texts
+    assert any("без відео 1 с" in text for text in texts), texts
+
+
+def test_a_stutter_cut_by_an_outage_every_few_seconds_is_told_and_an_outage_s_own_edge_is_not():
+    """Second review of PR 1094: every second of a 5 minute stutter was some outage's edge."""
+    samples = flight()
+    for i in range(100, 400):
+        samples[i].update(frozenMs=500, lossPct=0)
+    for i in range(100, 400, 5):
+        lost(samples, i, 1, verdictCode="no-packets")
+    texts = [c["text"] for c in fv.build(samples, [], STARTED, 480)["causes"]]
+    assert any("хоча втрат у мережі не було (пауз 2 хв)" in text for text in texts), texts
+    samples = flight()
+    for i in range(100, 400, 10):  # the picture stops a second before and two after: nothing of its own
+        lost(samples, i, 1, verdictCode="no-packets")
+        for beside in (i - 1, i + 1, i + 2):
+            samples[beside].update(frozenMs=500, lossPct=0)
+    texts = [c["text"] for c in fv.build(samples, [], STARTED, 480)["causes"]]
+    assert not any("картинка зупинялась" in text for text in texts), texts
+
+
+def test_many_breaks_with_many_events_are_not_read_again_for_each_other(monkeypatch):
+    """Second review of PR 1094: 44 breaks with 2843 events took 18 s, all of them sorted anew for every lost camera."""
+    samples, events = flight(), []
+    for s in samples:
+        s["armed"] = False
+    for i in range(20, 420, 10):
+        lost(samples, i, 2, verdictCode="no-packets")
+        host = {"host": "10.0.0.1"}
+        events.append({"t": i, "time": "", "kind": "camera-lost", "text": "", "data": host})
+        back = {**host, "restarted": True, "reason": "watchdog", "uptimeS": 1}
+        events.append({"t": i + 2, "time": "", "kind": "camera-back", "text": "", "data": back})
+    events += [{"t": i % 480, "time": "", "kind": "note", "text": "x"} for i in range(3000)]
+    asked, looked, steps, number, camera_events = [0], [0], [0], fv._number, fv._camera_events
+
+    def count(box, real):
+        def counted(*args):
+            box[0] += 1
+            return real(*args)
+
+        return counted
+
+    monkeypatch.setattr(fv, "_number", count(asked, number))
+    monkeypatch.setattr(fv, "_camera_events", count(looked, camera_events))
+    fv.build(samples, events, STARTED, 480, count(steps, lambda: None))
+    assert looked == [1] and asked[0] < 20 * (len(samples) + len(events)), (looked, asked)
+    assert steps[0] > 40 * 3, "who counts for nobody can stop at any of the breaks"

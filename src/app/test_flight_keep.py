@@ -14,7 +14,7 @@ import flight_keep as fk
 import flight_recorder as fr
 import link_recorder
 from test_flight_log import APP as fl_app
-from test_flight_log import _settled, fly, make, settle, wait_for  # noqa: F401 - the fixture ends the flights' threads
+from test_flight_log import _settled, fly, make, recounted, settle, wait_for  # noqa: F401 - the fixture ends the flights' threads
 
 OLD = time.time() - 7 * 86400
 TODAY = date(2026, 11, 28)
@@ -689,6 +689,7 @@ def test_a_flight_on_a_disk_that_is_gone_is_not_called_deleted(tmp_path):
     folder = flight(tmp_path / "box", 1)
     rt, _, _ = make(tmp_path, [{}])
     rt.refresh()
+    recounted(rt)
     (tmp_path / "box").rename(tmp_path / "pulled out")
     assert rt.deleteFlight(str(folder)) and idle(rt)
     assert "не видалено" in rt.error

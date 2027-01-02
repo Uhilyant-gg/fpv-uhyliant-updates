@@ -91,14 +91,28 @@ def _replace(tmp, path) -> None:
             time.sleep(RETRY_S)
 
 
-def write_bytes_atomic(path, data: bytes, tmp=None) -> None:
-    """Whole file or the old one. ``tmp`` names another waiting file (e.g. one per thread)."""
+def _drop(tmp) -> None:
+    """A waiting file that did not get into place is not left behind."""
+    try:
+        Path(tmp).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def write_bytes_atomic(path, data: bytes, tmp=None, new_folder: bool = True) -> None:
+    """Whole file or the old one. ``tmp`` names another waiting file (e.g. one per thread). Without ``new_folder`` a folder
+    deleted meanwhile is not made again. What does not get into place (a read-only file) leaves no waiting file."""
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if new_folder:
+        path.parent.mkdir(parents=True, exist_ok=True)
     tmp = Path(tmp) if tmp is not None else temp_path(path)
     with file_lock(path):
-        tmp.write_bytes(data)
-        _replace(tmp, path)
+        try:
+            tmp.write_bytes(data)
+            _replace(tmp, path)
+        except BaseException:
+            _drop(tmp)
+            raise
         _copy_later(path, data)
 
 
@@ -108,10 +122,16 @@ def write_text_atomic(path, text: str, encoding: str = "utf-8") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = temp_path(path)
     with file_lock(path):
-        tmp.write_text(text, encoding=encoding)
-        _replace(tmp, path)
+        try:
+            tmp.write_text(text, encoding=encoding)
+            _replace(tmp, path)
+        except BaseException:  # a text that cannot be encoded too
+            _drop(tmp)
+            raise
         if kept(path):
-            _copy_later(path, path.read_bytes())
+            # The bytes a text file gets on this system, not the new file read back: that was on the screen's thread, and a
+            # PC busy with its start held the screen 3.2 s there (2.1.54-rc10).
+            _copy_later(path, text.replace("\n", os.linesep).encode(encoding))
 
 
 def write_json_atomic(path, data: Any, **dumps) -> None:
