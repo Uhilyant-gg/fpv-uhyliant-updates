@@ -185,6 +185,50 @@ class MspRuntimeTests(unittest.TestCase):
         runtime.feed(response_v1(MSP_ALTITUDE, struct.pack('<i', 150)))
         self.assertEqual(runtime.telemetry.get('altitude'), 1.5)
 
+    def test_the_height_over_the_sea_is_not_shown_after_the_landing(self):
+        """Betaflight with GPS (position.c of 4.2–2025.12) answers MSP_ALTITUDE with the height over the sea whenever its
+        motors are off, also after a flight; the height asked just before the status that tells the landing too."""
+
+        def feed(runtime, *, sea, height, armed, status_first=True):
+            status = response_v1(MSP_STATUS, struct.pack('<HHHIB', 125, 0, 0x0B, int(armed), 0))
+            runtime.feed(response_v1(MSP_RAW_GPS, struct.pack('<BBiihHH', 2, 11, 500000000, 300000000, sea, 0, 0)))
+            shown = []
+            frames = [status, response_v1(MSP_ALTITUDE, struct.pack('<i', round(height * 100)))]
+            for frame in frames if status_first else reversed(frames):
+                runtime.feed(frame)
+                shown.append(runtime.telemetry.get('relativeAltitude'))
+            self.assertEqual(shown[-1], runtime.telemetry.get('altitude'))
+            return shown
+
+        for connected_in_the_air in (False, True):
+            for status_first in (True, False):
+                with self.subTest(connected_in_the_air=connected_in_the_air, status_first=status_first):
+                    runtime = MspRuntime()
+                    if not connected_in_the_air:
+                        feed(runtime, sea=181, height=181.0, armed=False)
+                        feed(runtime, sea=181, height=0.0, armed=True)
+                    else:  # climbing: the two heights are asked a second apart
+                        feed(runtime, sea=201, height=30.0, armed=True)
+                    self.assertEqual(feed(runtime, sea=211, height=30.0, armed=True)[-1], 30.0)
+                    self.assertEqual(feed(runtime, sea=182, height=1.0, armed=True)[-1], 1.0)
+                    self.assertEqual(
+                        set(feed(runtime, sea=182, height=181.6, armed=False, status_first=status_first)) - {1.0}, {0.0}
+                    )
+                    self.assertEqual(feed(runtime, sea=182, height=181.9, armed=False), [0.0, 0.0], 'and it stays so')
+                    self.assertEqual(feed(runtime, sea=184, height=2.5, armed=True)[-1], 2.5, 'the next flight')
+        # Disarmed in the air or on a roof: the real height over the place it took off from, not 0 and not the sea's.
+        runtime = MspRuntime()
+        feed(runtime, sea=181, height=181.0, armed=False)
+        feed(runtime, sea=181, height=0.0, armed=True)
+        feed(runtime, sea=211, height=30.0, armed=True)
+        self.assertEqual(feed(runtime, sea=209, height=209.0, armed=False)[-1], 28.0)
+        # In flight the controller's own height is never changed, whatever the GPS says (a start just over the sea).
+        runtime = MspRuntime()
+        feed(runtime, sea=8, height=8.0, armed=False)
+        feed(runtime, sea=8, height=0.0, armed=True)
+        for height in (110.0, 118.0, 126.0):
+            self.assertEqual(feed(runtime, sea=118, height=height, armed=True, status_first=False)[-1], height)
+
     def test_armed_never_goes_unknown_on_a_live_link_with_the_real_schedule(self):
         # Safety (owner 2026-12-11): «armed» drives the controls over IP and the ground-only rules. MSP_STATUS was asked
         # once in 2.5 s and went unknown at 3 s after one late answer; now every other question.
