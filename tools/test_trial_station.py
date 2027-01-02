@@ -373,6 +373,195 @@ def test_a_flight_is_opened_and_left_with_the_motors_off(ready):
     assert ready.ask("state")["page"] == "home" and ready.person(CONNECTED) is False
 
 
+# --- the video preset of camera 1, for the check of «Авто» -----------------------------------------------------------
+LIST = "flightBarPresetMenu"
+# What is chosen now, as the station keeps it: no camera is there to take it.
+CHOSEN = "v = rt.video_preset_runtime\nbench.said = 'Auto' + '2' * (v.autoMode - 1) if v.auto else v.activeKey"
+
+
+def pressable(station):
+    return {name for name, item in station.items().items() if item.get("allowed")}
+
+
+@pytest.fixture
+def flying(ready):
+    ready.person(
+        "root.connectDevice('cam1')\nv = rt.video_preset_runtime\nbench.was = dict(v._camera())\nv.choose('4')"
+    )
+    ready.person(
+        "rt.camera_agent.watchFor('cam1')\nrt.camera_agent.watchFor('')\n"  # its agent answers
+        "rt.camera_agent.video_state = lambda: {'presets': True}"
+    )
+    ready.until(lambda: "flightBarStream1" in pressable(ready), "the flight screen, its own «off»", 15)
+    yield ready
+    ready.person("bench.says, bench.motors = {'connected': True, 'health': 'ok', 'armed': False}, {'cam1': False}")
+    says_off(ready)
+    ready.ask("escape")
+    ready.person("del rt.camera_agent.video_state\nrt.video_preset_runtime._save_camera(bench.was)")
+
+
+def choose(station, name):
+    station.do("press", "flightBarStream1")
+    assert station.windows() == [LIST]
+    answer = station.do("press", name)
+    if station.windows():  # the lines 3…0 are made anew by their own press, and the list stays open
+        station.do("escape")
+    assert station.windows() == []
+    return answer
+
+
+def test_the_preset_is_switched_and_put_back(flying):
+    flying.do("press", "flightBarStream1")
+    # The two «Авто», 6 and 9, and 4: the one a person had set. No other one, no settings.
+    asked = {"flightBarPresetAuto", "flightBarPresetAuto2", "flightBarPreset6", "flightBarPreset9"}
+    assert pressable(flying) == asked | {"flightBarPreset4"}
+    for name in ("flightBarPreset3", "flightBarPreset5", "flightBarPreset0", "flightBarPresetSettings"):
+        assert "не в переліку" in flying.refused("press", name), name
+    assert flying.do("escape")["escape"] == LIST and flying.windows() == []
+    assert flying.person(CHOSEN) == "4"
+    for name in ("Auto", "6", "9", "Auto2", "6"):
+        assert choose(flying, "flightBarPreset" + name)["before"] == "flightBarPreset4"
+        assert flying.person(CHOSEN) == name
+    assert choose(flying, "flightBarPreset4")["now"] == "0,2 Мбіт/с"
+    assert flying.person(CHOSEN) == "4"
+    # A person chooses another one: that one is put back from then on.
+    flying.person("rt.video_preset_runtime.choose('7')")
+    assert choose(flying, "flightBarPreset6")["before"] == "flightBarPreset7"
+    flying.do("press", "flightBarStream1")
+    assert pressable(flying) == asked | {"flightBarPreset7"}
+
+
+def test_what_is_put_back_is_what_the_person_had_when_the_check_began(flying):
+    for name in ("6", "9", "4"):
+        assert choose(flying, "flightBarPreset" + name)["before"] == "flightBarPreset4"
+    # That check is over. A person takes a preset the test mode pressed in it: theirs now.
+    flying.person("rt.video_preset_runtime.choose('6')")
+    assert choose(flying, "flightBarPreset9")["before"] == "flightBarPreset6"
+    # The camera did not take the press: the check goes on with the same one.
+    flying.person("v = rt.video_preset_runtime\nbench.ready, v._ready = v._ready, lambda: False")
+    assert choose(flying, "flightBarPresetAuto")["before"] == "flightBarPreset6"
+    flying.person("rt.video_preset_runtime._ready = bench.ready")
+    assert flying.person(CHOSEN) == "9"
+    assert choose(flying, "flightBarPresetAuto")["before"] == "flightBarPreset6"
+    # A trial started again in the middle of it knows the same.
+    made = flying.person(
+        "import trial_driver as td\nfrom app_paths import ACCOUNT_DATA as DATA\nbench.said = td.Driver(root, rt, DATA)._preset_before()"
+    )
+    assert made == "flightBarPreset6"
+    # A person takes another one and then the very one the test mode had set: theirs, and the check is over.
+    flying.person("v = rt.video_preset_runtime\nv.choose('7')\nv.choose('1')")
+    assert choose(flying, "flightBarPreset9")["before"] == "flightBarPresetAuto"
+
+
+@pytest.mark.parametrize(
+    "set_by_a_person",
+    [
+        "v.setBitrate(256)",
+        "v.setNow('fps', 10)",  # the bitrate is the preset's still
+        "v.setBitrate(256)\nv.setAuto(True)",  # kept for when «Авто» is switched off
+        "v._save_camera({'active': '', 'bitrateKbps': 0})",
+    ],
+    ids=["own bitrate", "own frames", "own under «Авто»", "no preset"],
+)
+@pytest.mark.parametrize("in_a_check", [False, True])
+def test_what_cannot_be_put_back_is_not_touched(flying, set_by_a_person, in_a_check):
+    if in_a_check:
+        choose(flying, "flightBarPreset6")
+    read = "v = rt.video_preset_runtime\nbench.said = dict(v._camera())"
+    flying.person("v = rt.video_preset_runtime\n" + set_by_a_person)
+    theirs = flying.person(read)
+    flying.do("press", "flightBarStream1")
+    for name in ("flightBarPresetAuto", "flightBarPreset9"):
+        assert "не повернути" in flying.refused("press", name)
+    assert not {name for name in pressable(flying) if name.startswith("flightBarPreset")}
+    assert flying.person(read) == theirs
+
+
+def test_beside_the_presets_nothing_that_steers_is_pressed(flying):
+    """Also by another spelling, by what stands around or inside an allowed button, and by a key."""
+    steers = (
+        "takeOverButton",
+        "confirmTakeOver",
+        "acceptOffer",
+        "handOverTo_1",
+        "handOverTo_cam1",
+        "windowQuit",
+        "dvrToggle",
+    )
+    near = (
+        "flightBarStreams",
+        "flightBarStreamPreset1",
+        "flightBarStreamBadge1",
+        "flightBarStream2",
+        "flightbarstream1",
+    )
+    inside = (LIST, "flightBarPresetHeader", "flightBarPresetTitle", "flightBarPresetDetails6", "flightBarPreset６")
+    for opened in (False, True):
+        if opened:
+            flying.do("press", "flightBarStream1")
+        for name in (*steers, *near, *inside, "flightBarPreset6 ", "flightBarPreset*", "flightBarPreset"):
+            assert flying.ask("press", name=name)["ok"] is False, name
+            assert flying.ask("open", name=name)["ok"] is False, name
+        for do in ("key", "type", "arm", "disarm"):
+            assert "такої команди немає" in flying.refused(do)
+        assert flying.ask("press", name="flightBarPreset6", key="Space")["ok"] is False
+    assert "flightBarPreset6" in pressable(flying), "what was refused was refused for its name"
+    assert "в переліку немає" in flying.refused("close", LIST)
+    assert flying.person(CHOSEN) == "4"
+    assert flying.windows() == [LIST]
+
+
+@pytest.mark.parametrize(
+    "says, why",
+    [
+        ("bench.says = {**bench.says, 'armed': True}", "мотори"),
+        ("bench.says = {**bench.says, 'armed': None}", "мотори"),
+        ("bench.motors['cam1'] = True", "мотори"),
+        ("bench.motors['cam1'] = None", "не підтверджує"),
+        ("bench.late = 10", "не підтверджує"),
+        ("rt.camera_agent._enabled = True\nrt.camera_agent.changed.emit()", "пульт"),
+    ],
+    ids=[
+        "armed",
+        "not known",
+        "its agent says armed",
+        "its agent does not know",
+        "its agent is silent",
+        "a radio steers",
+    ],
+)
+def test_no_preset_with_motors_on_or_not_known_or_the_radio_steering(flying, says, why):
+    flying.do("press", "flightBarStream1")
+    assert "flightBarPreset6" in pressable(flying)
+    flying.person(says)
+    time.sleep(0.5)
+    try:
+        for name in ("flightBarPresetAuto", "flightBarPreset6", "flightBarPreset4"):
+            assert why in flying.refused("press", name)
+        assert flying.person(CHOSEN) == "4"
+    finally:
+        flying.person("rt.camera_agent._enabled = False\nrt.camera_agent.changed.emit()")
+
+
+def test_no_preset_of_another_camera_or_while_another_station_flies_it(flying):
+    menu = "m = root.findChild(__import__('PySide6.QtCore', fromlist=['QObject']).QObject, 'flightBarPresetMenu')\n"
+    flying.do("press", "flightBarStream1")
+    flying.person(menu + "m.setProperty('channel', 1)")
+    assert "іншої камери" in flying.refused("press", "flightBarPresetAuto")
+    flying.person(menu + "m.setProperty('channel', 0)")
+    flying.person(
+        "import trial_driver as td\nbench.qml = td.Driver.qml\n"
+        "td.Driver.qml = lambda self, text: True if text == 'w.readOnly' else bench.qml(self, text)"
+    )
+    try:
+        assert "інша станція" in flying.refused("press", "flightBarPresetAuto")
+        flying.do("escape")
+        assert "інша станція" in flying.refused("press", "flightBarStream1")
+    finally:
+        flying.person("import trial_driver as td\ntd.Driver.qml = bench.qml")
+    assert flying.person(CHOSEN) == "4"
+
+
 @pytest.mark.parametrize(
     "says, why",
     [
