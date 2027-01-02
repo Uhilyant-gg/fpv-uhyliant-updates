@@ -101,6 +101,8 @@ def test_guard_the_agents_own_word_comes_first(cam):
     cam.file("uhagent.session", "control=2\nowner_name=ПК А\n")
     word("0")
     assert cam.guard(me="0", name="ПК Б") == "foreign" and cam.guard(me="0", name="ПК А") == ""
+    for control in (True, False):  # started without Credential Manager, which works again: still this station's agent
+        assert cam.guard(**a, control=control) == "" and cam.guard(**b, control=control) == "foreign"
     # An agent from before 2.1.54 says nothing of it: what the caller knew counts.
     cam.file("uhagent.session", SESSION_A)
     cam.file("uhagent.armed", "armed=0\nat=999\n")
@@ -193,6 +195,7 @@ def test_stop_and_park_touch_only_this_stations_agent(cam, command):
     # The agent says who its pilot is; the session names him only after a login of his own.
     assert not done(ID_A, "ПК А", SESSION_A, pilot=ID_B), "the new pilot has not written his note yet"
     assert done(ID_B, "ПК Б", SESSION_A, pilot=ID_B), "his note was lost: still his own agent"
+    assert done(ID_A, "ПК А", named, pilot="0") and not done(ID_B, "ПК Б", named, pilot="0"), "no secret at its start"
     # Another station puts its agent there now: the word is the killed agent's.
     other = f"at=990\nowner={ID_B}ПК Б\n"
     assert not done(ID_A, "ПК А", SESSION_A, pilot=ID_A, claim=other)

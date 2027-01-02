@@ -329,6 +329,7 @@ def own_agent_only(me: str, name: str) -> str:
         'uh_v() { sed -n "s/^$1=//p" "$2" 2>/dev/null | tail -n 1; }; '
         f"uh_p=$(uh_v pilot {PILOT_NOTE}); uh_t=$(uh_v at {PILOT_NOTE}); uh_now=$(cut -d. -f1 /proc/uptime); "
         f"uh_o=$(uh_v owner {CLAIM}); uh_c=$(uh_v at {CLAIM}); "
+        '[ "$uh_p" = 0 ] && uh_p=; '  # a station without a secret of its own: the session's name tells which one
         f'[ -z "$uh_o" ] || [ "$uh_o" = "$uh_own$uh_name" ] || [ $((uh_now - ${{uh_c:-0}})) -gt {CLAIM_S} ] || exit 0; '
         f'if [ -n "$uh_p" ] && [ $((uh_now - ${{uh_t:-0}})) -le {PILOT_FRESH_S} ]; then [ "$uh_p" = "$uh_own" ] || exit 0; '
         f"else uh_o=$(uh_v owner {SESSION}); uh_n=$(uh_v owner_name {SESSION}); "
@@ -375,11 +376,11 @@ def agent_guard(me: str, name: str, control: bool, left: str = "", known: str = 
         "uh_now=$(cut -d. -f1 /proc/uptime); "
         f'if [ -n "$({STEERING_PIDS if control else AGENT_PIDS})" ]; then '
         f"uh_p=$(uh_v pilot {PILOT_NOTE}); uh_young \"$(uh_v at {PILOT_NOTE})\" {PILOT_FRESH_S} || uh_p=; "
+        '[ "$uh_p" = 0 ] && uh_p=; '  # a station without a secret of its own: the session's name tells which one
         f"grep -q '^pilot=' {PILOT_NOTE} 2>/dev/null && uh_known=; "
         f'if [ -n "$uh_p" ] && [ "$uh_p" != "$uh_me" ]; then '
         f'[ "$uh_p" = "$uh_left" ] && [ "$(uh_v control {SESSION})" = 0 ] || uh_no foreign; '
-        # «0» is every station without a secret of its own: the session's name tells them apart
-        'elif { [ -z "$uh_p" ] || [ "$uh_p" = 0 ]; } && [ "$uh_known" != "*" ]; then '
+        'elif [ -z "$uh_p" ] && [ "$uh_known" != "*" ]; then '
         f"uh_o=$(uh_v owner {SESSION}); uh_n=$(uh_v owner_name {SESSION}); uh_w=${{uh_o:-$uh_n}}; "
         'if [ -n "$uh_w" ] && [ "$uh_o" != "$uh_me" ] && { [ -n "$uh_o" ] || [ "$uh_n" != "$uh_name" ]; } '
         '&& [ "$uh_w" != "$uh_known" ]; then '
