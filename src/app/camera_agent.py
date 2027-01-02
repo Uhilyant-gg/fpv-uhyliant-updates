@@ -615,6 +615,7 @@ class CameraAgent(QObject):
         self._notifier = None
         self._status: dict = {}
         self._status_at = 0.0
+        self._steered_at = 0.0  # this station's last channels went out
         # seq -> (asked at by time.perf_counter, frames sent by then, the path asked). Not time.monotonic: on Windows
         # (Python 3.11) it steps by 15.6 ms, the delay read 0 or 16 ms and the agent moved paths on that noise.
         self._pings: dict[int, tuple] = {}
@@ -1231,13 +1232,16 @@ class CameraAgent(QObject):
 
     def held_seconds(self) -> float:
         """How long THIS camera really holds: what its agent says, else (an older agent) HOLD_OLD_MAX_S at most. The former
-        pilot's sticks still going out after a change of pilot: their time."""
+        pilot's sticks still going out after a change of pilot: their time, while a fresh answer says so and no channels
+        of this station went out since; not known which of the two are held = the longer time, never said too short."""
         if not self._session or not self._status:
             return self._hold_s
-        if self._status.get("heldMs") is not None:
-            return self._status["heldMs"] / 1000
-        said = self._status.get("holdMs")
-        return min(self._hold_s, HOLD_OLD_MAX_S) if said is None else said / 1000
+        said, held = self._status.get("holdMs"), self._status.get("heldMs")
+        own = min(self._hold_s, HOLD_OLD_MAX_S) if said is None else said / 1000
+        if held is None:
+            return own
+        now_so = time.monotonic() - self._status_at <= ANSWER_MAX_AGE and self._steered_at < self._status_at
+        return held / 1000 if now_so else max(own, held / 1000)
 
     @Property(str, constant=True)
     def failsafeDoes(self):
@@ -3274,6 +3278,7 @@ class CameraAgent(QObject):
         frame = build_frame(seq, sent, key)
         try:
             sock.sendto(frame, (host, UDP_PORT))
+            self._steered_at = time.monotonic()
             with self._ctl_lock:
                 self._sent_count += 1
             tape = self.tape

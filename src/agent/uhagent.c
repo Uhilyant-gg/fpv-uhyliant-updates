@@ -1030,6 +1030,7 @@ static struct { uint16_t id, every_ms; int64_t seen_ms, asked_ms; int asked; } m
 };  /* SYS_STATUS, GLOBAL_POSITION_INT, ATTITUDE, GPS_RAW_INT, VFR_HUD, RC_CHANNELS, BATTERY_STATUS */
 #define MAV_STREAMS_N ((int)(sizeof mav_streams / sizeof mav_streams[0]))
 static int mav_ardupilot = 0;  /* the vehicle's heartbeat names ArduPilot */
+static int mav_others = 0;     /* another vehicle was heard on this port too (a shared telemetry radio): which is ours? */
 
 static int armed_mav(const uint8_t *p, int n, int64_t now) {
     int v2 = p[0] == 0xFD, head = v2 ? 10 : 6;
@@ -1048,6 +1049,7 @@ static int armed_mav(const uint8_t *p, int n, int64_t now) {
         memcpy(beat, p + head, len < 9 ? (size_t)len : 9);
         int sys = p[v2 ? 5 : 3], comp = p[v2 ? 6 : 4];
         if (arm_sys < 0 && beat[5] != 8) { arm_sys = sys; arm_comp = comp; }
+        if (beat[5] != 8 && (sys != arm_sys || comp != arm_comp)) mav_others = 1;
         if (sys == arm_sys && comp == arm_comp) {
             armed_last = beat[6] & 0x80 ? 1 : 0;
             armed_ms = now;
@@ -2090,7 +2092,8 @@ static void rc_line_took(int bytes) {
  * MAV_CMD_SET_MESSAGE_INTERVAL (511): for this port only and until the controller is switched off; no parameter is
  * written (REQUEST_DATA_STREAM may save the rates). What comes already, at its own rate or the one a pilot's ground
  * station set, is never touched. One question (44 bytes) a second and never while the line still carries a frame: the
- * channels may share it. MAV_ASKS times without an answer (an old version): no more, until the port is read anew. */
+ * channels may share it. Only with one vehicle on the port: the controller may pass on another aircraft's heartbeats from
+ * its telemetry radio, and nothing is ever written to a foreign one. MAV_ASKS times without an answer (an old version): no more, until the port is read anew. */
 #define MAV_MISS_MS 5000
 #define MAV_ASK_EVERY_MS 1000
 #define MAV_ASK_AGAIN_MS 10000
@@ -2098,7 +2101,7 @@ static void rc_line_took(int bytes) {
 
 static void mav_streams_tick(int64_t now) {
     static int64_t since = -1, asked_ms = 0;
-    if (!mavlink || !fc_watch(now) || !mav_ardupilot || armed_now(now) < 0) { since = -1; return; }
+    if (!mavlink || !fc_watch(now) || !mav_ardupilot || mav_others || armed_now(now) < 0) { since = -1; return; }
     if (since < 0) {
         since = now;
         for (int i = 0; i < MAV_STREAMS_N; i++) mav_streams[i].asked = 0;
