@@ -83,6 +83,8 @@ NORMALIZED_FIELDS = (
     # True: every switch that arms this drone is in that list. False: ARM is missing there or may also follow another mode
     # (Betaflight's linked modes), or the list is not read whole yet. None: the controller names no switches (arm_block).
     "fcArmNamed",
+    # ArduPilot: channels (0-based) without a function that may be a tuning knob all the same (ardupilot_unnamed).
+    "fcUnnamed",
     # Would the controller notice that the control frames stopped (fc_failsafe): "ok", what is wrong, None = not read yet.
     "fcFailsafe",
     # ArduPilot ARMING_RUDDER (0 off / 1 arm / 2 arm+disarm by the rudder stick) as it went by: «Заборона арму» holds only

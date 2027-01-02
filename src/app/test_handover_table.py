@@ -32,7 +32,7 @@ def clock(monkeypatch):
     return now
 
 
-def answer(raw, provider, aux, kind, throttle=1000, stream="cam", state="failsafe", waited=10.0):
+def answer(raw, provider, aux, kind, throttle=1000, stream="cam", state="failsafe", waited=10.0, link=None):
     """The station's word to a pilot whose radio gives ``aux`` from channel 5 on; ``state``: the agent's, ``waited``: for the
     names of the drone's switches."""
     telemetry = {**{key: raw.get(key) for key in NORMALIZED_FIELDS}, "provider": provider}
@@ -47,6 +47,8 @@ def answer(raw, provider, aux, kind, throttle=1000, stream="cam", state="failsaf
         _channels_now=lambda: [1500, 1500, throttle, 1500, *aux],
     )
     station._this_drone = lambda: ca.CameraAgent._this_drone(station)
+    station._fc_link_now = lambda: link
+    station._fc_notices = lambda t: ca.CameraAgent._fc_notices(station, t)
     station._arm_unsettled = lambda t: ca.CameraAgent._arm_unsettled(station, t)
     return ca.CameraAgent._ready_to_steer(station, kind)
 
@@ -95,16 +97,18 @@ def frame(cmd, payload, sign=b">"):
     return b"$M" + sign + bytes([len(payload), cmd]) + payload + bytes([check_sum])
 
 
-def msp(ranges, armed, aux, clock, variant=b"BTFL"):
+def msp(ranges, armed, aux, clock, variant=b"BTFL", version=(), throttle=1000):
     reader = MspRuntime(clock=lambda: clock[0])
     reader.feed(frame(2, variant))
+    if version:
+        reader.feed(frame(3, bytes(version)))
     if ranges == REFUSED:
         reader.feed(frame(34, b"", b"!"))
     elif ranges != NO_ANSWER:
         reader.feed(frame(34, b"".join(bytes(r) for r in ranges).ljust(80, b"\0")))
     if armed is not None:
         reader.feed(frame(101, struct.pack("<HHHIB", 250, 0, 1, int(armed), 0) + b"\0" * 5))
-    reader.feed(frame(105, struct.pack("<8H", 1500, 1500, 1500, 1000, *aux)))
+    reader.feed(frame(105, struct.pack("<8H", 1500, 1500, 1500, throttle, *aux)))
     return {**reader.telemetry, "truth": ("MSP", ranges if isinstance(ranges, list) else None, {})}
 
 
@@ -903,7 +907,7 @@ def boxes(ranges, aux, us):
 
 
 # ArduPilot's options that the station names and that are plain switches, by its sources: read_3pos_switch and nothing else.
-SWITCHES = {41, 153, 154, 165, 31, 4, 18, 19, 44, 46, 22, 23, 81, 85, 172, 179, 28, 34, 35, 36, 66, 67}
+SWITCHES = {41, 153, 154, 165, 31, 4, 18, 19, 44, 46, 22, 23, 81, 85, 172, 28, 34, 35, 36, 66, 67}
 
 
 def alike(read, n, a, b, far=100):
@@ -1511,6 +1515,54 @@ def test_the_last_throttle_of_a_pilot_who_is_gone(clock, failsafe, release):
             check(answer(read, "MAVLink", aux, TAKE, throttle=mine, state=state), word and "Газ на вашому пульті")
 
 
+OVERRIDE, OVERRIDE_ALWAYS, OVERRIDE_LINKED = (
+    (50, 3, 32, 48),
+    (50, 0, 0, 48),
+    (50, 0, 0, 0),
+)  # on channel 8; always; a link
+
+
+@pytest.mark.parametrize(
+    "variant, version, box, asked",
+    [
+        (b"BTFL", (4, 3, 2), OVERRIDE, True),
+        (b"BTFL", (4, 5, 1), OVERRIDE, True),
+        (b"BTFL", (25, 12, 5), OVERRIDE_ALWAYS, True),
+        (b"BTFL", (), OVERRIDE, True),  # the version is not read yet
+        (b"BTFL", (4, 5, 1), OVERRIDE_LINKED, True),  # on or not: nobody says
+        (b"EMUF", (0, 4, 3), OVERRIDE, True),  # a firmware nobody knows
+        (b"BTFL", (26, 6, 1), OVERRIDE, False),  # rxMspIsRcChannelFresh drops them after 300 ms
+        (b"BTFL", (4, 5, 1), ANGLE, False),  # no such mode: its failsafe acts
+        (b"INAV", (8, 0, 1), OVERRIDE, False),
+    ],
+)
+def test_the_last_throttle_a_betaflight_keeps_by_msp_override(clock, variant, version, box, asked):
+    """NEW 12: rxMspOverrideReadRawRc gives the last MSP value whatever its age: the drone flies on at 1600."""
+    aux = [UP, LOW, LOW, UP]
+    drone = msp([ARM, box, ANGLE], True, aux, clock, variant, version, throttle=1600)
+    for mine, word in ((1000, "менше"), (1520, ""), (1690, ""), (1800, "більше")):
+        why = answer(drone, "MSP", aux, TAKE, throttle=mine)
+        check(why, Q(GAS) if word and asked else "")
+        assert not (word and asked) or (why.startswith(FALL) and word in why), why
+        # As on main: «Прийняти», and «Забрати» while the camera still gives the drone the last frame.
+        check(answer(drone, "MSP", aux, ACCEPT, throttle=mine), word and "Газ на вашому пульті", ACCEPT)
+        check(answer(drone, "MSP", aux, TAKE, throttle=mine, state="hold"), word and "Газ на вашому пульті")
+
+
+def test_msp_override_says_nothing_where_the_channels_go_by_crsf(clock):
+    """The same drone, its sticks through its CRSF input: a receiver that fell silent, its failsafe acts."""
+    aux = [UP, LOW, LOW, UP]
+    drone = msp([ARM, OVERRIDE, ANGLE], True, aux, clock, version=(4, 5, 1), throttle=1600)
+    by_crsf = {
+        "port": "/dev/ttyS3",
+        "baud": 115200,
+        "protocol": "MSP",
+        "rc": {"port": "/dev/ttyS2", "baud": 420000, "protocol": "CRSF"},
+    }
+    check(answer(drone, "MSP", aux, TAKE, link=by_crsf), "")
+    check(answer(drone, "MSP", aux, TAKE, link={**by_crsf, "rc": None}), Q(GAS))
+
+
 def test_the_last_throttle_is_asked_about_after_the_switches(clock):
     """Every switch that can be set comes first, and the names still on their way."""
     read, aux = left_alone(clock, {"FS_THR_ENABLE": 0})
@@ -1542,7 +1594,7 @@ def test_the_switches_of_a_pilot_who_is_gone_stay_where_he_left_them(clock):
 
 # --- Ninth review of PR 1085 --------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("kind, receiver", [(ACCEPT, True), (TAKE, False)])
-@pytest.mark.parametrize("function", [32, 45, 201, 208, 209, 213, 219, 220, 250, 300, 311])
+@pytest.mark.parametrize("function", [32, 45, 179, 201, 208, 209, 213, 219, 220, 250, 300, 311])
 def test_a_slider_is_compared_by_its_value(clock, function, kind, receiver):
     """ArduPilot moves the flaps, the forward motor or the winch by every value: 1400 and 1790 are 40 % apart, though they are
     one place of a switch."""
@@ -1581,6 +1633,48 @@ def test_a_knob_read_by_its_own_parameter_is_compared_by_its_value(clock, knob, 
         mine[channel - 5] = ours
         why = answer(drone, "MAVLink", mine, kind, throttle=1600)
         assert (f"(канал {channel}): у дрона посередині (1400)" in why) is apart and bool(why) is apart, (ours, why)
+
+
+COPTER, PLANE, ROVER = {"FS_THR_ENABLE": 1}, {"THR_FAILSAFE": 1}, {"FS_THR_ENABLE": 1, "MODE_CH": 8}
+WHAT_FOR = "(для чого — невідомо)"
+
+
+@pytest.mark.parametrize(
+    "vehicle, channel, options, asked",
+    [
+        (COPTER, 6, {}, True),  # TUNE up to 4.5: always channel 6, and only without an option there
+        (COPTER, 6, {6: 4}, False),  # the channel has a function: compared by it (here the same place)
+        (COPTER, 9, {}, False),  # nobody turns anything there
+        (PLANE, 9, {}, True),  # TUNE_CHAN, ICE_START_CHAN: any channel
+        (ROVER, 6, {}, False),
+        ({}, 6, {}, False),  # which vehicle it is was not read
+    ],
+)
+def test_a_knob_no_option_tells_of_is_asked_about(clock, vehicle, channel, options, asked):
+    """NEW 13: a gain or the engine's start on a channel without an RCn_OPTION changes in the air by the first frame."""
+    drone, aux = left_alone(clock, {**vehicle, "FLTMODE_CH": 8}, options=options)
+    assert drone["fcSwitchesKnown"] is True and drone["fcArmNamed"] is True
+    drone["rcChannels"][channel - 1] = 1400
+    for ours, far in (
+        (1400, False),
+        (1490, False),
+        (1310, False),
+        (1700, True),
+        (1290, True),
+        (UP, True),
+    ):
+        mine = [*aux]
+        mine[channel - 5] = ours
+        why = answer(drone, "MAVLink", mine, TAKE, throttle=1600)
+        words = f"канал {channel} {WHAT_FOR}: у дрона"
+        if asked and far:
+            check(why, Q(words))
+            assert "спершу поставте його, як у дрона" in why and "перейти на режим" not in why, why
+        elif not options:
+            assert why == "", (ours, why)
+        # «Прийняти» as before: a radio without that knob could never take a drone whose pilot hands it over.
+        if not options:
+            assert answer(drone, "MAVLink", mine, ACCEPT, throttle=1600) == "", ours
 
 
 def test_every_named_option_is_a_switch_or_a_slider():

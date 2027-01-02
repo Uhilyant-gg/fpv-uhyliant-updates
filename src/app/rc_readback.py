@@ -96,6 +96,7 @@ class TakesJudge:
         self._wrong = 0
         self._followed = False
         self._start = None
+        self._matched = None  # one match before the silence and one after are no time it was followed
 
     def note_sent(self, now: float, channels) -> None:
         if not self._sent and self._answer is None:
