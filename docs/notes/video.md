@@ -3,6 +3,18 @@
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order. Split 2026-12-25: «Зона», the target lock and the zoom
 window are in `video-target.md`; recording, broadcast and sound in `video-recording.md`.
 
+- THE NEW «АВТО», ONLY ON A SIMULATOR (2026-12-25; NOT in the agent, NOT in any build, never on a camera or a Starlink).
+  `src/agent/auto_core.c` is the controller alone, `tools/auto_bench/` compares it with fixed bitrates and with today's
+  `au_second` (the real `uhagent.c` inside); the table, the cases where it is WORSE, what the encoder can and cannot tell and the
+  open list for the camera and the dish: `tools/auto_bench/REPORT_UA.md`; the format of a Starlink recording: `README_UA.md` there.
+  · Idea: the link's speed by the spread of a frame's packets, a queue seen at its start; a jump of the delay with room to spare
+    = a new route. «Delay up both ways» adds next to nothing while that speed is known (kept as the spare sign).
+  · Round 2 (same day): Starlink's jumps, losses and breaks from published figures, its rate still assumed; the table on seeds
+    from 4000, never used for tuning. Still worse: the age of the pilot's commands on an LTE whose shared queue drops its
+    OLDEST packets (unknown whether real ones do), freezes on short lossy queues, more encoder writes, a clear-sky Starlink ~ equal.
+  · To wire it in, first: send times from the agent, reports several times a second from the station, a station time in the
+    control or status packets. Without them `ac_usable()` is 0 and today's «Авто» goes on.
+  · Before anything: does a bitrate write cost a full frame on the SSC30KQ (it does on the SSC338Q, by Waybeam's notes)?
 - A REAL LINK IS RECORDED FOR THE «АВТО» BENCH (2026-12-25; NOT on the camera, NOT through the tunnel, NOT on Starlink; OFF as a
   rule, no UI). `UH_LINK_RECORD=1` before the station starts: `link_recorder.py` writes `link.jsonl.gz` into the flight's folder,
   `tools/link_trace.py` says what the link did and makes the «uhlink 1» traces of `tools/auto_bench`. Send times come from
