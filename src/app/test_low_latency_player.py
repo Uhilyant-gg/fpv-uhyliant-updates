@@ -623,4 +623,6 @@ def test_a_note_about_the_colours_never_stops_the_video(monkeypatch):
         raise RuntimeError("no recording")
 
     monkeypatch.setattr(llp.flight_recorder, "event", broken)
-    llp.LowLatencyPlayer()._note_colours(1, _painted("nv12", 1, 2, 3))
+    player = llp.LowLatencyPlayer()
+    player._note_colours(1, _painted("nv12", 1, 2, 3))
+    player._note_colours(1, object())  # a frame that does not even say its size

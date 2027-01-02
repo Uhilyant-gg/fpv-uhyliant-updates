@@ -717,14 +717,14 @@ class LowLatencyPlayer(QObject):
         """The flight's recording gets what the decoder gave at the start, at every change and once more when the white
         balance has settled: a lilac and green picture (seen once, O25) then tells the camera or the decoder (wrong here
         too) from the screen (right here)."""
-        kind, now = (generation, frame.format.name, frame.width, frame.height), time.monotonic()
-        if kind != self._colours_kind:
-            self._colours_kind, self._colours_at = kind, now + COLOURS_AGAIN_S
-        elif self._colours_at is not None and now >= self._colours_at:
-            self._colours_at = None
-        else:
-            return
         try:
+            kind, now = (generation, frame.format.name, frame.width, frame.height), time.monotonic()
+            if kind != self._colours_kind:
+                self._colours_kind, self._colours_at = kind, now + COLOURS_AGAIN_S
+            elif self._colours_at is not None and now >= self._colours_at:
+                self._colours_at = None
+            else:
+                return
             seen = colours(frame)
             means = ", ".join(f"{k.upper()} {seen[k]}" for k in "yuv" if k in seen)
             flight_recorder.event("video-colours", f"декодер дав {seen['format']} {seen['size']}: {means}", **seen)
