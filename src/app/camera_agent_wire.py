@@ -856,6 +856,7 @@ _BOOT_LINE = re.compile(r"^uh_boot (-?\d+) (\d+)$", re.M)
 _HEAT_LINE = re.compile(r"^uh_heat (\d) (\d+) (\d+) (\d+)$", re.M)
 _PAUSE_LINE = re.compile(r"^uh_pause ([01]) ([01]) (\d+)$", re.M)
 _HOLD_LINE = re.compile(r"^uh_hold (\d{1,9})$", re.M)
+_HELD_LINE = re.compile(r"^uh_held (\d{1,9})$", re.M)
 _TAKE_LINE = re.compile(r"^uh_take ([0-9a-f]{32})$", re.M)
 _START_LINE = re.compile(r"^uh_start ([0-9a-f]{32})$", re.M)
 # «uh_armed 1|0|u»: what the flight controller itself says, read by the agent from the data it carries (u: unknown).
@@ -1037,6 +1038,8 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
         "holdLive": bool(flags & 64),  # takes the hold time from the status request (no restart)
         # The hold time in use, said by an agent that takes up to HOLD_MAX_S; None = an older one, HOLD_OLD_MAX_S at most.
         "holdMs": int(m.group(1)) if (m := _HOLD_LINE.search(metrics)) else None,
+        # After a change of pilot, until the new one's first channels: the former pilot's sticks and their own time.
+        "heldMs": int(m.group(1)) if (m := _HELD_LINE.search(metrics)) else None,
         "sent": camera_metrics.parse_sent(metrics) if flags & 1 else {},
         "fec": {
             "pct": fec_pct,

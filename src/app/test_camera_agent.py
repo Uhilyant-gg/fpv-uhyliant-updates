@@ -471,6 +471,28 @@ def test_the_pilot_reads_how_long_this_camera_really_holds(tmp_path):
     assert agent.holdNote == "" and agent.held_seconds() == 600
 
 
+def test_the_time_of_the_former_pilots_sticks_is_believed_only_while_they_go_out(tmp_path):
+    """The answer that named it may be old: this station's own sticks took their place, and the camera holds those for the
+    pilot's own time (review of PR 1099: «ще 2,5 с» beside 20). Never said too short."""
+    agent, *_ = make(tmp_path)
+    agent.setHoldSeconds(20)
+
+    def said(held):
+        agent._session, agent._status = True, {"holdLive": True, "holdMs": 20000, "heldMs": held}
+        agent._status_at = time.monotonic()
+
+    said(2500)
+    assert agent.holdNote == "" and agent.held_seconds() == 2.5, "the former pilot's sticks are held for their own time"
+    agent._steered_at = time.monotonic()
+    assert agent.held_seconds() == 20, "this station's own channels went out since"
+    agent._steered_at = agent._status_at - 5
+    agent._status_at = time.monotonic() - ca.ANSWER_MAX_AGE - 1
+    assert agent.held_seconds() == 20, "an old answer"
+    said(60000)
+    agent._steered_at = time.monotonic()
+    assert agent.held_seconds() == 60, "those own channels may not have arrived: the longer time"
+
+
 def test_the_status_request_carries_the_hold_time_after_the_presets_block():
     raw = ca.build_status_request(1, 0, KEY, hold_ms=3000)
     count = raw[8]
@@ -867,6 +889,7 @@ def test_status_parse_roundtrip():
         "rcBad": False,
         "holdLive": False,
         "holdMs": None,
+        "heldMs": None,
         "sent": {"0": 4012},
         "fec": {"pct": 0, "watching": False, "samePort": False, "flows": 0, "data": 0, "spares": 0},
         "copies": 0,

@@ -93,6 +93,71 @@ def test_a_camera_that_restarted_by_itself_is_said_once_it_is_back():
     assert not runtime.alerts
     runtime.cameraEvent("back", {"restarted": True, "expected": True, "reason": "guard"})
     assert runtime.alerts, "the camera's own guard restarted it: the pilot did not ask for that"
+    # O29 (the bench, a battery unplugged and put back): it was not the camera that restarted «by itself».
+    runtime.cameraEvent("back", {"restarted": True, "expected": False, "reason": "power-on"})
+    assert [a["text"] for a in runtime.alerts] == ["Камера ввімкнулась знову: у неї зникало живлення"]
+    runtime.cameraEvent("back", {"restarted": True, "expected": False, "reason": ""})
+    assert [a["text"] for a in runtime.alerts] == ["Камера перезапустилась сама"]
+
+
+def test_a_camera_at_the_threshold_is_called_hot_once(tmp_path):
+    """O38: 79 and 80 °C in turns noted «Камера гаряча» again and again."""
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QCoreApplication
+
+    import flight_log
+    from flight_alerts_runtime import FlightAlertsRuntime
+    from test_flight_alerts_runtime import Settings, Station, Telemetry
+
+    QCoreApplication.instance() or QCoreApplication([])
+    runtime = FlightAlertsRuntime(Telemetry(), Station(Settings()))
+    camera = SimpleNamespace(features={}, changed=SimpleNamespace(connect=lambda slot: None))
+    runtime.attach(camera=camera)
+    now = [0.0]
+    log = flight_log.FlightLog(tmp_path / "flight", {}, clock=lambda: now[0])
+    noted = lambda: [e["text"] for e in log.events if e["kind"] == "alert"]  # noqa: E731
+    for temp in (78, 80, 79, 80, 78, 81, 76):
+        camera.features = {"health": {"tempC": temp}}
+        runtime.refresh()
+        now[0] += 1
+        log.write({"alerts": {a["code"]: a for a in runtime.alerts}})
+        assert bool(runtime.alerts) is (now[0] > 1), temp
+    assert noted() == ["Камера гаряча: 80 °C"]
+    for temp in (74, 79, 80):  # really cooler, then hot again: told again, and only from the threshold
+        camera.features = {"health": {"tempC": temp}}
+        runtime.refresh()
+        now[0] += 1
+        log.write({"alerts": {a["code"]: a for a in runtime.alerts}})
+        assert bool(runtime.alerts) is (temp == 80), temp
+    assert len(noted()) == 2
+    log.close("")
+
+
+def test_the_heat_of_one_camera_is_not_remembered_for_another():
+    """79 °C after 80 °C is still hot on the same camera, and nothing yet on the next one."""
+    from PySide6.QtCore import QCoreApplication, QObject, Signal
+
+    from camera_features import CameraFeaturesRuntime
+    from flight_alerts_runtime import FlightAlertsRuntime
+    from test_flight_alerts_runtime import Settings, Station, Telemetry
+
+    class Devices(QObject):
+        changed = Signal()
+        activeId = "one"
+
+    QCoreApplication.instance() or QCoreApplication([])
+    devices = Devices()
+    camera = CameraFeaturesRuntime(devices, None, None, run_async=False)
+    runtime = FlightAlertsRuntime(Telemetry(), Station(Settings()))
+    runtime.attach(camera=camera)
+    for temp in (80, 79):
+        camera._apply(devices.activeId, {"health": {"tempC": temp}})
+        assert [a["code"] for a in runtime.alerts] == ["camera-hot"], temp
+    devices.activeId = "two"
+    devices.changed.emit()
+    camera._apply("two", {"health": {"tempC": 79}})
+    assert runtime.alerts == []
 
 
 def test_the_end_of_the_motors_off_note_ends_nothing_else():
