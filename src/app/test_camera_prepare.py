@@ -955,6 +955,22 @@ def test_a_key_store_windows_does_not_open_is_named_and_no_flashing_is_advised(t
     assert prep.flashFor("c1") == {} and prep.preparedFor("c1")["note"] == text
 
 
+@pytest.mark.parametrize("read_first", ["pc_key", "ssh_key"])
+def test_a_store_that_fails_after_one_key_was_read_is_named_too(tmp_path, read_first):
+    import station_ssh_key
+
+    vault = _FakeVault()
+    prep, _marks = _vaulted(tmp_path, vault, _ours_item("aabbccddeeff"))
+    passwords = prep._passwords
+    passwords.pc_key = station_ssh_key.StationSshKey(vault, station_ssh_key.PC_KEY_NAME)
+    passwords.ssh_key = station_ssh_key.StationSshKey(vault)
+    assert getattr(passwords, read_first).login()
+    vault.broken = True
+    prep.check()
+    text = prep.blockFor("c1")["text"]
+    assert "сховище паролів" in text and "Прошивати камеру не треба" in text, text
+
+
 def test_an_emptied_key_store_sends_to_the_account_and_a_refusal_alone_does_not(tmp_path):
     from flash_mark import station_id
 
@@ -963,6 +979,7 @@ def test_an_emptied_key_store_sends_to_the_account_and_a_refusal_alone_does_not(
     prep.again = lambda _id: None
     prep.check()
     assert "зник зі сховища паролів" in prep.blockFor("c1")["text"] and "«Акаунт»" in prep.blockFor("c1")["text"]
+    assert "Якщо акаунта не було, інакше цей ключ не повернути" in prep.blockFor("c1")["text"], "said plainly"
     # the same refusal with the station's own key in place: another device at that address, as before
     prep, marks = _vaulted(tmp_path, vault, _ours_item(station_id(marks.public())))
     prep.check()
