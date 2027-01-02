@@ -312,6 +312,9 @@ jobs:
           cat /tmp/agent.err
           # It starts, reads its config and stops with «no config» (2): it ran, relocated itself and reached main.
           [ "$code" = 2 ] && grep -q 'config' /tmp/agent.err
+      # Its own step: after the «&&» line above, a failure there would no longer fail that step.
+      - name: The spares' arithmetic by NEON gives the same bytes as the table (fault O6; under qemu)
+        run: python tools/ci/agent_spares.py "$(command -v qemu-arm || command -v qemu-arm-static)"
       - name: Outside check of the group hub's port against a real WireGuard (hub_probe through a TURN relay)
         working-directory: src/app
         # -p no_skip (tools/ci/no_skip.py): in these jobs a skipped bench is a failure, never a quiet green.
