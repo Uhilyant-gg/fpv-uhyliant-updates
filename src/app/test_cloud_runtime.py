@@ -358,6 +358,18 @@ def test_a_broken_key_store_is_named_also_after_another_pc_ended_the_sign_in(pcs
         assert "сховище паролів" in said, said
 
 
+@pytest.mark.parametrize("broken, words", [(True, "сховище паролів"), (False, "введіть пароль акаунта")])
+def test_a_password_is_not_changed_on_this_pc_alone_when_it_has_no_sign_in(pcs, broken, words):
+    one = first_pc(pcs)
+    if broken:
+        one.vault._api.get = one.vault._api.put = _broken
+    else:
+        one.vault.delete("cloud/token-" + one.account.personId)
+    said = one.cloud.changePassword(PASSWORD, "another long one")
+    assert words in said and "Пароль не змінено" in said, said
+    assert one.account.password_ok(PASSWORD), "the cloud still has this one"
+
+
 @pytest.mark.parametrize("when", ["from the start", "after the keys were read", "no WireGuard yet"])
 def test_joining_a_group_with_a_broken_key_store_says_so(pcs, when):
     """The station's own parts: CloudAccount's session, StationSshKey, HubToken, GroupRuntime's word of itself."""
