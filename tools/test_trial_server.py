@@ -640,6 +640,62 @@ def test_the_watch_keeps_no_memory():
     assert (error, mended) == ("refused", "whole")
 
 
+WINDOWS_OFTEN = """
+import os
+import psutil
+import trial_driver as td
+from PySide6.QtCore import QObject
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlApplicationEngine, QQmlEngine
+from PySide6.QtQuick import QQuickWindow  # noqa: F401 - the window is one
+
+app, engine = QGuiApplication([]), QQmlApplicationEngine()
+engine.loadData(b'''import QtQuick
+import QtQuick.Controls
+ApplicationWindow {
+    Popup { objectName: "popup"; property int times: 0; closePolicy: Popup.CloseOnEscape; function reject() { times++ } }
+    Item { id: cameraCell; property string cameraId: "cam1"; Item { objectName: "button" } } }''')
+root = engine.rootObjects()[0]
+td.Driver.qml = lambda self, text: '["", false, null]' if text == td.FLIGHT_NOW else False
+driver, own = td.Driver(root), psutil.Process()
+popup, button = root.findChild(QObject, "popup"), root.findChild(QObject, "button")
+driver._free, driver.popups = lambda: None, lambda: [(popup, None)]
+driver._gone = lambda popup, answer: answer
+td.rules.ESCAPE = ("popup",)
+
+def used(times):
+    for number in range(times):
+        assert driver._policy(popup) == td.CLOSE_ON_ESCAPE and driver._camera_of(button) == "cam1"
+        driver.escape()
+        if number % 100 == 0:
+            app.processEvents()
+    return own.memory_full_info().uss
+
+before = used(500)
+print("grown", used(3000) - before, popup.property("times"), flush=True)
+os._exit(0)
+"""
+
+
+def test_the_commands_keep_no_memory():
+    folders = os.pathsep.join([str(ROOT / "tools" / "trial_station"), str(ROOT / "src" / "app")])
+    env = os.environ | {"QT_QPA_PLATFORM": "offscreen", "PYTHONPATH": folders}
+    done = subprocess.run([sys.executable, "-c", WINDOWS_OFTEN], env=env, capture_output=True, text=True, timeout=120)
+    # Not its exit code: Qt Quick Controls sometimes end badly in os._exit(), after everything was done and said.
+    assert len(done.stdout.split()) == 3, (done.returncode, done.stderr)
+    _, grown, times = done.stdout.split()
+    assert int(times) == 3500, "each one is really done"
+    assert int(grown) < 5_000_000, f"{grown} bytes in 3000 commands"
+
+
+def test_no_timer_of_the_test_mode_outlives_its_object():
+    """The rule of the station's own files (test_timer_owner.py); those may not name the test mode, so it is asked here."""
+    from test_timer_owner import unsafe
+
+    files = sorted((ROOT / "tools" / "trial_station").glob("*.py"))
+    assert files and [(f.name, line) for f in files for line in unsafe(f.read_text(encoding="utf-8"), f.name)] == []
+
+
 # --- the picture of a real window -----------------------------------------------------------------------------------
 REAL_WINDOW = """
 import base64, os, sys, time

@@ -50,5 +50,8 @@ never the owner's mouse or main screen. Build: `gh workflow run trial-build.yml 
    agent's keys of its own («PC-trial» on the other screens), proven by tests only, not on a real camera yet.
    The trial keeps its session on the camera after «Вийти» too: close it before the installed station is started there. One trial at a time.
    **No radio may be plugged into that PC while the flight is open:** the station would switch its controls on by itself.
-5. Put back what you switched (theme, folded rows, the flight bar) and close what you opened.
-6. `items` and pictures may show addresses, mail, coordinates and names: keep them on this PC, never in the public repository.
+5. The video preset of camera 1 in an open flight (the check of «Авто»): `press flightBarStream1`, then `press flightBarPresetAuto`,
+   `flightBarPresetAuto2`, `flightBarPreset6` or `flightBarPreset9`; the answer's `before` names the one a person had set, and it may be
+   pressed too: put it back at the end. After a numbered one the list stays open: `escape`. Not with a radio on that PC: the controls come on by themselves and the test mode shuts.
+6. Put back what you switched (theme, folded rows, the flight bar) and close what you opened.
+7. `items` and pictures may show addresses, mail, coordinates and names: keep them on this PC, never in the public repository.
