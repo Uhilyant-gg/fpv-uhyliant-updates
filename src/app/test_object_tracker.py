@@ -720,6 +720,86 @@ def test_having_left_its_motion_is_also_what_moves_where_the_object_is_by_now():
     assert _leaving([(42.0, 20.0)], pos=(40.0, 40.0), vel=(0.0, 2.0))._born is None
 
 
+def _carried(frames, size=6.0):
+    """The mark carried by its motion (`ObjectTracker._carry`) frame after frame. Each of `frames`: where the motion
+    is strongest, where the look at the click is found in the picture (None: nowhere, a smeared frame), which way the
+    motion goes (None: not known), and the object's size against its size at the click. The places the mark is put
+    at (samples = working px = pixels here). At the first frame the mark's own look has it where the click's look is."""
+    t = ot.ObjectTracker()
+    t.size, t.k, t.step0 = size, 1.0, 1.0
+    out = []
+    for i, (born, seen, heading, scale) in enumerate(frames):
+        scores = np.full((81, 81), 0.3)
+        if seen is not None:
+            scores[int(round(seen[1])), int(round(seen[0]))] = 0.9
+        t.step = scale
+        t._first_at = (scores, 40.0, 40.0, 1.0, 40)
+        t._born, t._heading = born, heading
+        x, y, best = (seen[0], seen[1], 0.9) if i == 0 else (born[0], born[1], 0.3)
+        out.append(t._carry(x, y, best, (0.0, 0.0, 0.3, 0.0), False))
+    return t, out
+
+
+def test_carried_by_its_motion_the_mark_stays_on_the_place_clicked_not_where_the_motion_is_strongest():
+    # A 6-px car clicked in its middle drives a pixel a frame. Where its motion is strongest is its nose, 6 px ahead
+    # of the place clicked, or its middle, hopping between the two. The mark put onto that point stood on the nose
+    # half the time, its look was renewed there, and once the motion was not seen it stayed on that edge and slipped
+    # to the ground beside (640, fox, 6 px at 0.5 px a frame, shaking: 43 % held from the worst click, 94 % with no
+    # judge of motion at all). The look at the click, found within the object's body of where the motion and the way
+    # remembered put it, says where the place clicked is — sure or not among the look-alikes farther off.
+    nose = [6.0, 6.0, 0.0, 6.0, 0.0, 0.0, 6.0, 5.0, 1.0, 6.0]
+    frames = [((20.0 + i + ahead, 40.0), (20.0 + i, 40.0), (1.0, 0.0), 1.0) for i, ahead in enumerate(nose)]
+    _, put = _carried(frames)
+    for i, (x, y) in enumerate(put):
+        assert abs(x - (20.0 + i)) <= 1.0 and abs(y - 40.0) <= 1.0, (i, x, y)
+
+
+def test_the_way_from_the_motion_to_the_place_clicked_is_remembered_through_frames_the_look_is_not_found():
+    # The motion's point stays on the nose; the look at the click is found in the first frames and then in none (a
+    # smear): the mark goes on 6 px behind the point, where the place clicked is, not onto the nose.
+    frames = [((26.0 + i, 40.0), (20.0 + i, 40.0) if i < 3 else None, (1.0, 0.0), 1.0) for i in range(12)]
+    _, put = _carried(frames)
+    for i, (x, y) in enumerate(put):
+        assert abs(x - (20.0 + i)) <= 1.0 and abs(y - 40.0) <= 1.0, (i, x, y)
+
+
+def test_the_look_now_says_the_place_in_a_frame_the_look_at_the_click_is_not_found_and_the_way_stays():
+    # The motion's point hops from the object's middle to its nose (5 px ahead) in frames the look at the click is
+    # not found: the way remembered — from the MIDDLE — would put the mark 5 px ahead of the place clicked, and the
+    # look be renewed there (640, fox, 6 px, shaking, the click a pixel aside: 39 % held). The look now, sure within
+    # the object's body of that place, has it; the way remembered is not measured by it.
+    t = ot.ObjectTracker()
+    t.size, t.k, t.step0, t.step = 6.0, 1.0, 1.0, 1.0
+    t._first_at = (np.full((81, 81), 0.3), 40.0, 40.0, 1.0, 40)
+    t._offset, t._born, t._heading = (0.0, 0.0, None), (45.0, 40.0), None
+    assert t._carry(41.0, 40.0, 0.9, (0.0, 0.0, 0.3, 0.0), False) == (41.0, 40.0)
+    assert t._offset == (0.0, 0.0, None)
+    # (not sure, or farther than its body from where the way puts it: a look-alike — the mark goes by the way)
+    assert t._carry(41.0, 40.0, 0.6, (0.0, 0.0, 0.3, 0.0), False) == (45.0, 40.0)
+    assert t._carry(38.0, 40.0, 0.9, (0.0, 0.0, 0.3, 0.0), False) == (45.0, 40.0)
+
+
+def test_the_way_remembered_turns_and_grows_with_the_object():
+    # It is remembered along the object's heading and in the object's own size: the car turns a quarter (its nose is
+    # now BELOW its middle) and the drone comes nearer (it is half as big again), the look not found meanwhile.
+    t, put = _carried(
+        [
+            ((46.0, 40.0), (40.0, 40.0), (1.0, 0.0), 1.0),
+            ((40.0, 46.0), None, (0.0, 1.0), 1.0),
+            ((40.0, 49.0), None, (0.0, 1.0), 1.5),
+        ]
+    )
+    for x, y in put:
+        assert abs(x - 40.0) <= 1.0 and abs(y - 40.0) <= 1.0, put
+
+
+def test_a_mark_too_far_from_the_motion_to_be_on_the_same_thing_is_put_onto_the_motion():
+    # (its look stayed behind on ground that looks the same while the object walked off: farther from where the
+    # motion is than the object's own body reaches — nothing is remembered, the mark goes where the motion is)
+    t, put = _carried([((40.0, 40.0), (28.0, 40.0), (1.0, 0.0), 1.0), ((41.0, 40.0), None, (1.0, 0.0), 1.0)])
+    assert put == [(40.0, 40.0), (41.0, 40.0)], put
+
+
 # The drone flies up to a STANDING thing (the review of PR #987, the last find). With the frames before the click the
 # judge of motion works from the click on, and its first picture is the click's own: as the picture grew or rolled
 # beyond what one picture is laid onto another by, the old one was compared all the same — the click's place
