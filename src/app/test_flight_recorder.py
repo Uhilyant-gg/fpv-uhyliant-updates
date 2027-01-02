@@ -459,6 +459,31 @@ def test_a_folder_that_cannot_be_written_at_the_start_uses_the_spare_one(tmp_pat
     assert [r["fps"] for r in fr.load(tmp_path / "spare" / fr.FILE)[1]] == [30]
 
 
+def test_a_sleeping_spare_disk_does_not_hold_the_screen_when_the_flight_opens(tmp_path, monkeypatch):
+    """Its own folder refuses and the spare disk takes its time: the writer waits for it, no line is lost."""
+    (tmp_path / "logs").write_text("a file where the folder should be")
+    awake, asked, opened = threading.Event(), [], fr._open_packed
+
+    def slow(path):
+        asked.append(threading.current_thread() is threading.main_thread())
+        awake.wait(20)
+        return opened(path)
+
+    monkeypatch.setattr(fr, "_open_packed", slow)
+    began = time.monotonic()
+    recorder = fr.Recorder(tmp_path / "logs" / "f", {"flight": {"camera": "K"}}, spare=tmp_path / "spare" / "f")
+    recorder.event("first", "the flight began")
+    recorder.sample({"fps": 30})
+    recorder.sample({"fps": 29})
+    assert time.monotonic() - began < 2
+    awake.set()
+    result = recorder.close()
+    assert asked == [False] and result["movedTo"] == str(tmp_path / "spare" / "f") and result["dropped"] == 0
+    head, rows, events = fr.load(tmp_path / "spare" / "f" / fr.FILE)
+    assert head["flight"] == {"camera": "K"} and head["movedFrom"] == str(tmp_path / "logs" / "f")
+    assert [row["fps"] for row in rows] == [30, 29] and [e["ev"] for e in events] == ["first"]
+
+
 def test_the_next_spare_folder_is_taken_when_the_first_cannot_be(tmp_path):
     (tmp_path / "logs").write_text("a file where the folder should be")
     rec = fr.Recorder(tmp_path / "logs" / "f", spare=[tmp_path / "logs" / "g", tmp_path / "other"])
