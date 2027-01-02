@@ -24,10 +24,19 @@ def settle():
         APP.processEvents()  # a deletion ends, and the list is read again, in the test that asked for it
         time.sleep(0.01)
     for thread in threading.enumerate():
-        if thread.name in ("flights-list", "flight-after"):
+        if thread.name in ("flights-list", "flight-after", "flights-recount"):
             thread.join(10)
             assert not thread.is_alive(), thread.name
     KEPT.clear()
+
+
+def recounted(rt):
+    """The older figures of the list are counted again in a thread, after the list is shown."""
+    until = time.monotonic() + 10
+    while rt._recounts and time.monotonic() < until:
+        APP.processEvents()
+        time.sleep(0.005)
+    assert not rt._recounts
 
 
 @pytest.fixture(autouse=True)
@@ -300,3 +309,80 @@ def test_the_answer_of_an_outage_is_not_the_flights_delay():
     samples += [dict(good, t=26 + i, latencyMs=13) for i in range(20)]
     summary = summarize(samples, [], "2026-12-23T22:42:47", "2026-12-23T22:43:33", 46)
     assert summary["latencyMaxMs"] == 13 and summary["latencyAvgMs"] == 11
+
+
+def rows_of(count, **fields):
+    return [{"t": i, "fps": 30, "lost": False, "armed": True, **fields} for i in range(count)]
+
+
+def test_the_sleep_of_the_pc_is_no_flight_time():
+    samples = rows_of(200)
+    for s in samples[100:]:
+        s["t"] += 1200
+    summary = fl.summarize(samples, [], "2026-12-31 10:00:00", "2026-12-31 10:23:20", 1400)
+    assert summary["durationS"] == 200 and summary["sleptS"] == 1200
+    assert summary["verdict"]["title"] == "Були збої"
+    assert "ПК спав" in summary["verdict"]["causes"][0]["text"]
+
+
+def test_an_old_summary_loses_its_sleep_once(tmp_path):
+    folder = tmp_path / "2026-12-31_10-00-00"
+    folder.mkdir()
+    samples = rows_of(200)
+    for s in samples[100:]:
+        s["t"] += 1200
+    (folder / "seconds.jsonl").write_text("".join(json.dumps(s) + "\n" for s in samples), encoding="utf-8")
+    old = {"v": 4, "started": "2026-12-31 10:00:00", "ended": "2026-12-31 10:23:20", "durationS": 1400}
+    for _ in range(2):  # the second time as a later version would count it
+        (folder / "summary.json").write_text(json.dumps(old), encoding="utf-8")
+        old = {**fl.recount(folder), "v": 4}
+        assert old["durationS"] == 200, old
+
+
+def test_one_bad_second_of_the_position_is_no_record():
+    """Audit 2026-12-31, 9: «12 000 м» and «5400 км від дому» from one second; −30 m as the highest point."""
+    samples = rows_of(60, altitude=20, homeDistance=100)
+    samples[30].update(altitude=12000, homeDistance=5_400_000)
+    samples[0].update(altitude=900)
+    summary = fl.summarize(samples, [], "", "", 60)
+    assert (summary["maxAltM"], summary["maxDistM"]) == (20, 100)
+    fast = [dict(s, altitude=i * 60, homeDistance=i * 120) for i, s in enumerate(rows_of(60))]
+    summary = fl.summarize(fast, [], "", "", 60)
+    assert (summary["maxAltM"], summary["maxDistM"]) == (59 * 60, 59 * 120), "a fast drone is no bad reading"
+    gap = [dict(s, homeDistance=100 if i < 30 else 5000) for i, s in enumerate(rows_of(60))]
+    for s in gap[15:30]:
+        del s["homeDistance"]
+    assert fl.summarize(gap[:33], [], "", "", 60)["maxDistM"] == 100
+    for s in gap[30:]:
+        s["t"] += 20  # silent for 36 s: it really flew that far
+    assert fl.summarize(gap, [], "", "", 60)["maxDistM"] == 5000
+    below = fl.summarize(rows_of(60, altitude=-30), [], "", "", 60)
+    assert below["maxAltM"] == 0
+    none = fl.summarize(rows_of(60), [], "", "", 60)
+    assert none["maxAltM"] is None and none["maxDistM"] is None
+
+
+def test_the_average_loss_is_of_the_time_with_a_link():
+    """Audit 2026-12-31, 10: 100 s of an outage made «33 % in average» of a clean link."""
+    samples = rows_of(300, lossPct=0)
+    for s in samples[100:200]:
+        s.update(lost=True, lossPct=100)
+    assert fl.summarize(samples, [], "2026-12-31 10:00:00", "", 300)["lossAvgPct"] == 0
+
+
+def test_the_loss_that_broke_the_video_is_the_largest_one_and_contradicts_nothing():
+    """Review of PR 1094: 70 % in the break became 0 %; «0 % · макс 70» would look like an error."""
+    import flight_journal
+
+    def told(samples):
+        summary = fl.summarize(samples, [], "", "", 60)
+        tile = next(t for t in flight_journal.tiles(summary) if t["label"] == "Втрати, середні")
+        return summary["lossAvgPct"], summary["lossMaxPct"], f"{tile['value']} {tile['unit']}"
+
+    samples = rows_of(60, lossPct=0)
+    assert told(samples) == (0, 0, "0 % · макс 0")
+    samples[20].update(lossPct=6)
+    assert told(samples) == (0.1, 6, "0,1 % · макс 6")
+    samples[30].update(lossPct=70, lost=True)
+    assert told(samples) == (0.1, 70, "0,1 % · в обриві до 70")
+    assert told([dict(s, lossPct=None) for s in samples])[2].strip() == "—"

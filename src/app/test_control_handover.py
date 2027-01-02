@@ -794,6 +794,51 @@ def test_the_drone_handed_back_is_held_for_the_time_of_whose_sticks_they_are(tmp
         agent.close()
 
 
+@pytest.mark.parametrize("said_in", ["the claim", "its next request"])
+def test_the_drone_back_unsteered_ends_the_old_sticks_at_their_givers_new_shorter_time(tmp_path, agent_binary, said_in):
+    """A -> B -> A and nobody's channels came between: the kept sticks are A's own, so the shorter time A says now is theirs
+    too (leftovers of PR 979: 8.5 s instead of 0.5 s). A longer one never prolongs them."""
+    agent = Real(tmp_path, agent_binary, failsafe="hold", hold_ms=8000)
+    try:
+        agent.add_reader()
+        agent.status(PILOT_KEY, hold_ms=8000)
+        sent = time.monotonic()
+        agent.frame(PILOT_KEY)
+        _change(agent, "handover", PILOT_KEY, READER_KEY, READER_ID, 300)
+        assert agent.status(READER_KEY, hold_ms=300)["state"] == "active", "another pilot's shorter time cuts nothing"
+        time.sleep(1.0)
+        assert agent.status(READER_KEY, hold_ms=300)["state"] == "hold"
+        _change(agent, "handover", READER_KEY, PILOT_KEY, PILOT_ID, 300 if said_in == "the claim" else 20000)
+        st = agent.status(PILOT_KEY, hold_ms=300 if said_in != "the claim" else 20000)
+        assert st["slots"]["pilot"]["id"] == PILOT_ID and st["slots"]["changes"] == 2
+        assert _held(agent, PILOT_KEY, sent, hold_ms=20000) < 4.0
+        time.sleep(0.1)
+        size = agent.uart.stat().st_size
+        time.sleep(0.3)
+        assert agent.status(PILOT_KEY, hold_ms=20000)["state"] == "failsafe" and agent.uart.stat().st_size == size
+        agent.frame(PILOT_KEY)
+        assert agent.status(PILOT_KEY, hold_ms=20000)["state"] == "active"
+    finally:
+        agent.close()
+
+
+def test_the_time_of_the_kept_sticks_is_said_beside_the_pilots_own(tmp_path, agent_binary):
+    """The screen named the new pilot's time while the former one's sticks were held for theirs."""
+    agent = Real(tmp_path, agent_binary, failsafe="hold", hold_ms=2500)
+    try:
+        agent.add_reader()
+        assert agent.status(PILOT_KEY, hold_ms=2500)["heldMs"] is None
+        agent.frame(PILOT_KEY)
+        _change(agent, "handover", PILOT_KEY, READER_KEY, READER_ID, 20000)
+        st = agent.status(READER_KEY, hold_ms=20000)
+        assert st["holdMs"] == 20000 and st["heldMs"] == 2500
+        agent.frame(READER_KEY)
+        st = agent.status(READER_KEY, hold_ms=20000)
+        assert st["holdMs"] == 20000 and st["heldMs"] is None, "its own channels: one time again"
+    finally:
+        agent.close()
+
+
 def test_the_controls_off_and_on_after_a_handover(tmp_path, agent_binary):
     """«Вийти» ends everything at once, whoever's sticks are kept; on again: nothing until new channels, own time."""
     agent = Real(tmp_path, agent_binary, failsafe="hold", hold_ms=20000, switchable=True)

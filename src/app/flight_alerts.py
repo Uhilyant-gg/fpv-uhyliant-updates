@@ -184,7 +184,9 @@ def _station_alerts(station: Mapping[str, Any]) -> list[dict[str, str]]:
     heat = _number(station.get("cameraHeatLevel")) or 0
     # One rule with «Обладнання»: red from HOT_C (or the agent's second step of easing), however it is known.
     hot = heat >= 2 or (temp is not None and temp >= CAMERA_HOT_C)
-    if heat >= 1 or (temp is not None and temp >= CAMERA_WARM_C):
+    # Once told it stays until the camera is really cooler: at 79–80 °C it was noted again and again (O38).
+    warm = CAMERA_WARM_C - (camera_temp.HEAT_BACK_C if station.get("cameraWasHot") else 0)
+    if heat >= 1 or (temp is not None and temp >= warm):
         degrees = f": {temp:.0f} °C" if temp is not None else ""
         # The agent eases the video itself (audit №9). Never stopped: the picture stays.
         eased = " · відео полегшено" if heat >= 1 else ""

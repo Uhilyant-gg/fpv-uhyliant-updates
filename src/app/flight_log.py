@@ -23,6 +23,7 @@ import re
 import threading
 import time
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
@@ -37,16 +38,24 @@ import job_faults
 import thread_start
 from armed_changes import FRESH_S, ArmedChange
 from folder_asks import NO_ANSWER, FolderAsks, folder_key
-from json_store import read_json_dict, write_json_atomic
+from json_store import read_json_dict, write_bytes_atomic
 from local_path import local_path
 
 FOLDER_KEY = "blackbox/folder"
+MOVED_VIDEOS = "dvr/moved"  # dvr_runtime.MOVED_KEY: recordings that went to a spare folder
 NOTICE_S = 10.0  # the flight screen says that long that the journal goes on in the spare folder
 JOURNAL_WAITS = "Журнал польоту не записується: диск заповнений або недоступний"
 JOURNAL_SPARE = "Журнал польоту пишеться в запасну папку: основна недоступна"
+END_UNKNOWN = "Станцію закрито під час польоту, кінець невідомий"
+SILENT_BOX = "Диск не відповідає: політ покажеться, щойно відповість"
+NO_FLIGHTS = "Польотів ще немає. Кожен політ записується сам, коли відкривається екран польоту."
+READING_BOX = "Читаю польоти…"
+CLOSED_BOX = "Папка з польотами не відкривається: перевірте диск"
 SHORT_FLIGHT_S = 20  # a shorter visit without arming is not kept in the journal (its summary window still opens)
 HEADER = flight_files.HEADER
-SUMMARY_VERSION = 4  # an older summary.json is counted again from the flight's own seconds (the breaks, 2026-12-16)
+SUMMARY_VERSION = 5  # an older summary.json is counted again from the flight's own seconds (the sleep, 2027-01-02)
+REACH_MPS = 200.0  # no drone climbs or flies faster: a height or a distance that jumps more is a bad reading …
+REACH_STEADY_S = 5  # … while it lasts less than this
 _NAME = flight_keep.NAME
 
 # Fields whose change is an event, and how it is told.
@@ -106,15 +115,48 @@ def armed_length(seconds: float, at_least: bool, at_most: bool) -> str:
     return f" (були увімкнені {how} {said})"
 
 
-def summarize(samples: list[dict], events: list[dict], started: str, ended: str, duration: float) -> dict:
-    """The flight in a few numbers, its verdict and its causes (flight_verdict)."""
-    verdict = flight_verdict.build(samples, events, started, duration)
+def highest(samples: list[dict], key: str) -> float | None:
+    """The largest height or distance the drone really had: without the single readings no drone could have reached (one
+    bad GPS second gave 12 000 m, audit 2026-12-31, 9). Below home is no height."""
+    steady: list[list[tuple[float, float]]] = []  # stretches without an impossible jump
+    for i, sample in enumerate(samples):
+        value = sample.get(key)
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value):
+            continue
+        t = sample.get("t")
+        t = float(t) if isinstance(t, (int, float)) else float(i)
+        last = steady[-1][-1] if steady else None
+        if last is None or abs(value - last[1]) > REACH_MPS * max(1.0, t - last[0]):
+            steady.append([])
+        steady[-1].append((t, value))
+    if not steady:
+        return None
+    enough = min(REACH_STEADY_S, max(len(stretch) for stretch in steady))
+    return max(0.0, max(value for stretch in steady if len(stretch) >= enough for _t, value in stretch))
+
+
+def summarize(
+    samples: list[dict], events: list[dict], started: str, ended: str, duration: float, step=lambda: None
+) -> dict:
+    """The flight in a few numbers, its verdict and its causes (flight_verdict). ``step()`` is called between the parts
+    (Reading.works)."""
+    samples = flight_verdict.timed(samples)
+    step()
+    slept = flight_verdict.slept_seconds(samples)  # nobody knows what the drone did then: no time of the flight
+    duration = max(0.0, duration - slept)
+    verdict = flight_verdict.build(samples, events, started, duration, step)
+    step()
     # Only seconds with a picture: the first moments before the video starts do not count.
     fps = [s["fps"] for s in samples if isinstance(s.get("fps"), (int, float)) and s["fps"] > 0 and not s.get("lost")]
     # Only seconds with the link: the last answer of a break is a timeout, not a delay (bench 2.1.50: «1014 мс
     # найбільша» from the middle of an outage while the flight had 3-13 ms).
     latency = [s["latencyMs"] for s in samples if isinstance(s.get("latencyMs"), (int, float)) and not s.get("lost")]
-    loss = [s["lossPct"] for s in samples if isinstance(s.get("lossPct"), (int, float))]
+    loss = [s["lossPct"] for s in samples if isinstance(s.get("lossPct"), (int, float)) and not s.get("lost")]
+    step()
+    # The loss that broke the video is in no mean of the seconds with a picture, but it is the flight's largest one.
+    in_breaks = max(
+        (s["lossPct"] for s in samples if isinstance(s.get("lossPct"), (int, float)) and s.get("lost")), default=0
+    )
     causes = []
     for sample in samples:
         text = sample.get("verdictText") or ""
@@ -125,26 +167,30 @@ def summarize(samples: list[dict], events: list[dict], started: str, ended: str,
             and text != "Визначаю причину…"
         ):
             causes.append(text)
+    step()
     sides: dict[str, int] = {}
     for event in events:
         if event.get("kind") == "outage" and "бік: " in event.get("text", ""):
             side = event["text"].split("бік: ", 1)[1].split(" · ", 1)[0]
             sides[side] = sides.get(side, 0) + 1
     found = verdict["recovery"]["outages"]
-    altitude = [s["altitude"] for s in samples if isinstance(s.get("altitude"), (int, float))]
-    distance = [s["homeDistance"] for s in samples if isinstance(s.get("homeDistance"), (int, float))]
+    altitude = highest(samples, "altitude")
+    step()
+    distance = highest(samples, "homeDistance")
+    step()
     return {
         "v": SUMMARY_VERSION,
         "breaks": len(found),
         "longestBreakS": max((o["seconds"] for o in found), default=0),
         "latencyAvgMs": round(sum(latency) / len(latency), 1) if latency else None,
         "lossAvgPct": round(sum(loss) / len(loss), 1) if loss else None,
-        "maxAltM": round(max(altitude)) if altitude else None,
-        "maxDistM": round(max(distance)) if distance else None,
+        "maxAltM": round(altitude) if altitude is not None else None,
+        "maxDistM": round(distance) if distance is not None else None,
         "outageSides": sides,
         "started": started,
         "ended": ended,
         "durationS": round(duration),
+        "sleptS": round(slept),
         "outages": verdict["outages"],
         "longestOutageS": verdict["longestOutageS"],
         "lostS": verdict["noVideoS"],
@@ -154,7 +200,8 @@ def summarize(samples: list[dict], events: list[dict], started: str, ended: str,
         "fpsAvg": round(sum(fps) / len(fps), 1) if fps else None,
         "fpsMin": min(fps) if fps else None,
         "latencyMaxMs": max(latency) if latency else None,
-        "lossMaxPct": max(loss) if loss else None,
+        "lossMaxPct": max([*loss, in_breaks]) if loss or in_breaks else None,
+        "lossMaxInBreak": in_breaks > max(loss, default=0),
         "causes": causes[:5],
         "events": len(events),
         "verdict": {key: verdict[key] for key in ("level", "title", "causes", "recovery")},
@@ -202,6 +249,14 @@ def summary_lines(summary: dict) -> list[str]:
     return lines
 
 
+def summary_text(header: dict, summary: dict, events: list[dict]) -> str:
+    """Підсумок.txt."""
+    text = [f"Політ {header.get('started', '')} · {header.get('camera', '')}", ""] + summary_lines(summary)
+    if events:
+        text += ["", "Події:"] + [f"{e.get('time', '')}  {e.get('text', '')}" for e in in_time(events)]
+    return "\n".join(text) + "\n"
+
+
 MONTHS = (
     "січня",
     "лютого",
@@ -230,11 +285,52 @@ def day_label(day, today) -> str:
 _read_json = read_json_dict
 
 
-def read_jsonl(path: Path) -> list[dict]:
+class Stopped(Exception):
+    """Nobody wants this reading any more."""
+
+
+class Reading:
+    """A flight that a thread reads: how long its disk has told nothing, and whether the answer is still wanted."""
+
+    def __init__(self, stop=lambda: False):
+        self._stop, self._since = stop, None
+        self._rows: dict[Path, list] = {}
+
+    def asks(self):
+        """The disk is asked, or it has just answered and is asked for more."""
+        self._since = time.monotonic()
+        if self._stop():
+            raise Stopped
+
+    def counts(self):
+        """The disk has given everything: what goes on now is the station's own work."""
+        self._since = None
+
+    def works(self):
+        """Between the parts of a long count: the screen gets its turn, and nobody counts what is not wanted any more."""
+        flight_recorder.breathe()
+        if self._stop():
+            raise Stopped
+
+    def rows(self, path: Path) -> list[dict]:
+        """read_jsonl, once for all who count this flight."""
+        if path not in self._rows:
+            self._rows[path] = read_jsonl(path, self)
+        return self._rows[path]
+
+    def silence(self) -> float:
+        since = self._since
+        return 0.0 if since is None else time.monotonic() - since
+
+
+def read_jsonl(path: Path, reading: Reading | None = None) -> list[dict]:
     rows = []
     try:
         with open(path, encoding="utf-8", errors="replace") as handle:
             for line in handle:
+                flight_recorder.breathe()
+                if reading is not None:
+                    reading.asks()
                 try:
                     entry = json.loads(line, parse_constant=lambda _: None)  # NaN, Infinity: as in FlightLog.write
                 except ValueError:
@@ -246,62 +342,151 @@ def read_jsonl(path: Path) -> list[dict]:
     return rows
 
 
+def _older(summary: dict) -> bool:
+    version = summary.get("v")
+    return not isinstance(version, int) or version < SUMMARY_VERSION
+
+
+def _put(folder: Path, name: str, text: str):
+    """Into a flight that is there: one the pilot deleted meanwhile is not begun anew."""
+    write_bytes_atomic(folder / name, text.encode("utf-8"), new_folder=False)
+
+
 def read_summary(folder: Path) -> dict:
-    """summary.json; one written by an older station is counted again from the flight's own seconds, once."""
+    """summary.json as it is (an older station's too: ``recount``). A flight whose station never ended it is counted and
+    closed. {} = the flight runs, or there is nothing to count."""
+    return _read_json(folder / "summary.json") or close_left_open(folder)
+
+
+def recount(folder: Path, reading: Reading | None = None) -> dict:
+    """The summary by this version: an older one is counted again from the flight's own seconds and kept. Never in the
+    screen's thread."""
+    reading = reading or Reading()
+    reading.asks()
     summary = _read_json(folder / "summary.json")
-    if not summary or summary.get("v") == SUMMARY_VERSION:
+    if not summary:
+        return close_left_open(folder, reading)
+    if not _older(summary):
         return summary
-    samples = read_jsonl(folder / "seconds.jsonl")
+    samples = reading.rows(folder / "seconds.jsonl")
     if not samples:
         return summary
+    events = reading.rows(folder / "events.jsonl")
+    reading.counts()
     fresh = summarize(
         samples,
-        read_jsonl(folder / "events.jsonl"),
+        events,
         summary.get("started", ""),
         summary.get("ended", ""),
-        summary.get("durationS", 0),
+        summary.get("durationS", 0) + summary.get("sleptS", 0),
+        reading.works,
     )
     fresh = {**summary, **fresh}
+    if summary.get("endUnknown"):
+        _end_unknown(fresh)
+    reading.asks()
     try:
-        write_json_atomic(folder / "summary.json", fresh, ensure_ascii=False, indent=1)
+        _put(folder, "summary.json", json.dumps(fresh, ensure_ascii=False, indent=1))
     except OSError:
         pass
     return fresh
 
 
-def list_flights(root: Path, today) -> list[dict]:
-    """The flights in the black box, newest first, each with its day for grouping."""
-    flights = []
+def _end_unknown(summary: dict):
+    """Its station was closed in flight: whatever the seconds say, nobody knows how the flight ended."""
+    summary["endUnknown"] = True
+    summary["verdict"]["title"] = END_UNKNOWN
+    if summary["verdict"]["level"] == "ok":
+        summary["verdict"]["level"] = "warn"
+
+
+def last_seen(header: dict, samples: list[dict]) -> str:
+    """When the last second of the flight was written ("" = not known)."""
+    try:
+        began = datetime.strptime(header.get("started", ""), "%Y-%m-%d %H:%M:%S")
+        return (began + timedelta(seconds=samples[-1]["t"])).strftime("%Y-%m-%d %H:%M:%S")
+    except (LookupError, OverflowError, TypeError, ValueError):
+        return ""
+
+
+def close_left_open(folder: Path, reading: Reading | None = None) -> dict:
+    """The summary of a flight whose station was closed by a crash or a power cut, from the seconds it wrote: its end is
+    the last of them. {} for one that is being written now and for one without a single second."""
+    reading = reading or Reading()
+    if flight_keep.being_written(folder):
+        return {}
+    samples, events = reading.rows(folder / "seconds.jsonl"), reading.rows(folder / "events.jsonl")
+    if not samples:
+        return {}
+    header = _read_json(folder / HEADER)
+    reading.counts()
+    last = samples[-1].get("t")
+    last = last if isinstance(last, (int, float)) else 0
+    summary = summarize(samples, events, header.get("started", ""), last_seen(header, samples), last, reading.works)
+    _end_unknown(summary)
+    summary.update(camera=header.get("camera", ""), cameraId=header.get("cameraId", ""), folder=str(folder))
+    reading.asks()
+    try:
+        if not (folder / "summary.json").exists():  # the flight's own station may have ended it meanwhile
+            _put(folder, "Підсумок.txt", summary_text(header, summary, events))
+            _put(folder, "summary.json", json.dumps(summary, ensure_ascii=False, indent=1))
+    except OSError:
+        pass  # counted again next time
+    return summary
+
+
+def _entry(folder: Path, summary: dict, today) -> dict | None:
+    """One line of the journal; "recount": its figures are an older station's, or nobody has counted them yet."""
+    try:
+        started = datetime.strptime(folder.name[:19], "%Y-%m-%d_%H-%M-%S")
+    except ValueError:
+        return None
+    header = _read_json(folder / HEADER)
+    running = not summary and flight_keep.being_written(folder)
+    return {
+        "path": str(folder),
+        "day": day_label(started.date(), today),
+        "time": started.strftime("%H:%M"),
+        "camera": summary.get("camera") or header.get("camera", "") or str(header.get("cameraId", ""))[:6].upper(),
+        "link": header.get("link", ""),
+        "finished": bool(summary) and not summary.get("endUnknown"),
+        "running": running,
+        "duration": format_duration(summary.get("durationS", 0)) if summary else "",
+        "breaks": int(summary.get("breaks", summary.get("outages", 0)) or 0),
+        "reach": flight_journal.reach(summary),
+        "recount": not running and _older(summary),
+    }
+
+
+def _entries(root: Path, today):
     for folder in reversed(flight_keep.flights(root)):
-        header = _read_json(folder / HEADER)
-        summary = read_summary(folder)
-        try:
-            started = datetime.strptime(folder.name[:19], "%Y-%m-%d_%H-%M-%S")
-        except ValueError:
-            continue
-        flights.append(
-            {
-                "path": str(folder),
-                "day": day_label(started.date(), today),
-                "time": started.strftime("%H:%M"),
-                "camera": summary.get("camera")
-                or header.get("camera", "")
-                or str(header.get("cameraId", ""))[:6].upper(),
-                "link": header.get("link", ""),
-                "finished": bool(summary),
-                "duration": format_duration(summary.get("durationS", 0)) if summary else "",
-                "breaks": int(summary.get("breaks", summary.get("outages", 0)) or 0),
-                "reach": flight_journal.reach(summary),
-            }
-        )
-    return flights
+        entry = _entry(folder, _read_json(folder / "summary.json"), today)
+        if entry is not None:
+            yield entry
+
+
+def list_flights(root: Path, today) -> list[dict]:
+    """The flights in the black box, newest first, each with its day for grouping, from what is stored: nothing is counted
+    here (200 flights took 86 s, and the page said «Польотів ще немає» meanwhile)."""
+    return list(_entries(root, today))
+
+
+def _box_note(root: Path) -> str:
+    """What the page says when its list is empty: «no flights yet» only when the folder itself says so."""
+    try:
+        with os.scandir(root):
+            return NO_FLIGHTS
+    except FileNotFoundError:
+        return NO_FLIGHTS if Path(root.anchor).is_dir() else CLOSED_BOX
+    except OSError:
+        return CLOSED_BOX
 
 
 class FlightLog:
     """One flight. Its files (flight_files) stay valid line by line even if the PC loses power; a disk that takes nothing
     never raises here: the picture, the controls' messages and the flight's numbers do not depend on it."""
 
-    def __init__(self, folder: Path, header: dict, clock=time.monotonic, spare: Path | None = None):
+    def __init__(self, folder: Path, header: dict, clock=time.monotonic, spare: Path | None = None, new: bool = False):
         self._clock = clock
         self._start = clock()
         self._last: dict = {}
@@ -314,7 +499,7 @@ class FlightLog:
         self.samples: list[dict] = []
         self.events: list[dict] = []
         self.header = dict(header)
-        self.files = flight_files.FlightFiles(folder, self.header, spare)
+        self.files = flight_files.FlightFiles(folder, self.header, spare, new=new)
 
     @property
     def folder(self) -> Path:
@@ -399,16 +584,12 @@ class FlightLog:
         summary = summarize(self.samples, self.events, self.header.get("started", ""), ended, self.elapsed())
         summary["camera"] = self.header.get("camera", "")
         summary["cameraId"] = self.header.get("cameraId", "")  # «Втрачено» in the summary (owner, 2026-12-08)
-        text = [f"Політ {self.header.get('started', '')} · {self.header.get('camera', '')}", ""] + summary_lines(
-            summary
-        )
-        if self.events:
-            text += ["", "Події:"] + [f"{e['time']}  {e['text']}" for e in in_time(self.events)]
+        text = summary_text(self.header, summary, self.events)
 
         def files(folder):
             whole = {**summary, "folder": str(folder)}
             return {
-                "Підсумок.txt": "\n".join(text) + "\n",
+                "Підсумок.txt": text,
                 "summary.json": json.dumps(whole, ensure_ascii=False, indent=1),
             }
 
@@ -445,6 +626,9 @@ def recorder_trouble_text(recorded: dict) -> str:
     return "Детальний запис цього польоту (чорна скринька) обірвався: диск заповнений або недоступний."
 
 
+DELETE_TRIES, DELETE_RETRY_S = 5, 0.1
+FIRST_SHOWN = 20  # of a long list, while the rest is read
+RECOUNT_SHOWN_S = 5.0  # the list is not built anew for every flight counted again
 NOT_DELETED = "Політ не видалено: його файли відкриті в іншій програмі або диск їх не віддає."
 NOT_DELETED_SILENT = "Політ не видалено: диск із польотами не відповідає."
 JOURNAL_LOST = (
@@ -483,17 +667,55 @@ def _show_in_explorer(path: Path) -> bool:
 def _delete_flight(folder: Path, given_up) -> bool:
     """In a thread, on the pilot's press: True when it is gone, whoever deleted it. All of it or nothing (another station
     may be flying it). A folder that is a link to another place is not the station's to delete."""
-    if not given_up.is_set() and not flight_recorder.is_link(folder) and (folder / HEADER).exists():
+    for _ in range(DELETE_TRIES):  # a thread of ours that reads it lets it go in a moment (Reading)
+        if given_up.is_set() or flight_recorder.is_link(folder) or not (folder / HEADER).exists():
+            break
         if flight_keep._remove(folder):
             return True
+        time.sleep(DELETE_RETRY_S)
     return not os.path.lexists(folder) and folder.parent.is_dir()
+
+
+def flight_folder(root, path) -> Path | None:
+    """``path`` as a flight folder of the black box ``root``, never anything else."""
+    try:
+        folder = Path(str(path)).resolve()
+        root = Path(root).resolve()
+    except OSError:
+        return None
+    if folder.parent != root or not _NAME.match(folder.name) or not (folder / HEADER).exists():
+        return None
+    return folder
+
+
+def read_flight(root, path, reading: Reading | None = None) -> tuple[dict, str, str]:
+    """(what the page shows of one flight, when it began, when it ended)."""
+    reading = reading or Reading()
+    reading.asks()
+    folder = flight_folder(root, path)
+    if folder is None:
+        return {}, "", ""
+    header = _read_json(folder / HEADER)
+    started = header.get("started", "")
+    summary = recount(folder, reading)
+    samples, events = reading.rows(folder / "seconds.jsonl"), reading.rows(folder / "events.jsonl")
+    running = not summary and flight_keep.being_written(folder)
+    reading.counts()
+    finished = bool(summary) and not summary.get("endUnknown")
+    ended = summary.get("ended", "") or last_seen(header, samples)
+    if not summary and samples:  # it runs: what is written already counts
+        summary = summarize(samples, events, started, "", samples[-1].get("t", 0), reading.works)
+    return flight_journal.details(header, summary, samples, events, finished, running), started, ended
 
 
 class BlackBoxRuntime(QObject):
     changed = Signal()
+    detailsRead = Signal(str, "QVariantMap")  # askFlight's answers: the flight's path and what the page shows
+    videosRead = Signal(str, "QVariantList")
     finished = Signal()
     _chartDrawn = Signal(object)  # the folder whose late chart was drawn in a thread
     _flightsRead = Signal(object)  # the journal's list, read in a thread, handed to the GUI thread
+    _recounted = Signal(object)  # one line of it with newer figures; None = the thread has ended
 
     def __init__(
         self,
@@ -552,6 +774,12 @@ class BlackBoxRuntime(QObject):
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self.tick)
         self._flightsRead.connect(self._flights_read)
+        self._recounted.connect(self._one_recounted)
+        self._counted: dict[str, dict] = {}  # path -> its line of the journal, counted again in this session
+        self._recounts, self._recount_news, self._recount_told = False, False, -RECOUNT_SHOWN_S
+        self._flights_note = READING_BOX
+        self._asked: Reading | None = None  # the flight the page shows, or waits for
+        self._page_waits = False
         self._reading, self._shown_reading = itertools.count(1), 0
         self._lists: dict = {}  # folder -> (turn, today) asked for while it is being read, None = nothing more
         self._lists_lock = threading.Lock()
@@ -567,7 +795,12 @@ class BlackBoxRuntime(QObject):
         """In a thread. Two may read at once after a flight (the list, and the trimming after its deletions): the reading
         asked for last is the one shown, whichever ends last, or a deleted flight comes back into the journal."""
         turn = turn or next(self._reading)
-        self._flightsRead.emit((turn, list_flights(root, today)))
+        if not self._shown_reading:  # the first list of this start: a disk not read yet takes seconds for 200 flights
+            newest = list(itertools.islice(_entries(root, today), FIRST_SHOWN))
+            if len(newest) == FIRST_SHOWN:
+                self._flightsRead.emit((0, newest, "", today))
+        flights = list_flights(root, today)
+        self._flightsRead.emit((turn, flights, "" if flights else _box_note(Path(root)), today))
 
     def _read_list(self, root):
         """One thread for a folder, however often it is asked for: a disk that hangs must not gather threads."""
@@ -585,14 +818,80 @@ class BlackBoxRuntime(QObject):
 
     @Slot(object)
     def _flights_read(self, read):
-        turn, flights = read
+        turn, flights, note, today = read
         if turn < self._shown_reading:
             return
+        if turn == 0:
+            self._flights = flights
+            self.changed.emit()
+            return
         self._shown_reading = turn
-        self._flights = list(flights)
+        # Counted again already, but not kept (read-only files) or after this list was read: the figures of this session.
+        self._flights = [self._counted.get(f["path"], f) if f["recount"] else f for f in flights]
+        self._flights_note = note
         there = {folder_key(flight["path"]) for flight in flights}
         self._deleted = {key: at for key, at in self._deleted.items() if at is None or at > turn or key in there}
         self.changed.emit()
+        self._recount_later(today)
+
+    # --- older figures, counted again -----------------------------------------
+    def _recount_later(self, today):
+        """After the list is shown, one flight at a time in a thread, the newest first, never while a flight runs. What is
+        done is kept flight by flight: the next list goes on with the rest."""
+        if self._log is not None or self._recounts:
+            return
+        todo = [f for f in self.flights if f["recount"] and f["path"] not in self._counted]
+        if not todo:
+            return
+        self._recounts = True
+        if not self._run_async:
+            self._recount(todo, today)
+            return
+        job = partial(self._recount, todo, today)
+        thread_start.start(threading.Thread(target=job, name="flights-recount", daemon=True))
+
+    def _recount_stops(self, key) -> bool:
+        while self._page_waits and self._log is None:  # the pilot's own question goes first
+            time.sleep(0.05)
+        return self._log is not None or key in self._deleted
+
+    def _recount(self, todo, today):
+        try:
+            for entry in todo:
+                key = folder_key(entry["path"])
+                if self._log is not None:
+                    break
+                try:
+                    folder = Path(entry["path"])
+                    reading = Reading(stop=partial(self._recount_stops, key))
+                    entry = _entry(folder, recount(folder, reading), today) or entry
+                except Stopped:
+                    continue
+                except Exception as error:  # noqa: BLE001 - one broken flight never stops the others
+                    job_faults.note("flights-recount", error)
+                self._recounted.emit({**entry, "recount": False})
+        finally:
+            self._recounted.emit(None)
+
+    @Slot(object)
+    def _one_recounted(self, entry):
+        now = time.monotonic()
+        if entry is not None:
+            path = entry["path"]
+            self._counted[path] = entry
+            shown = next((i for i, f in enumerate(self._flights) if f["path"] == path), None)
+            if shown is not None:
+                self._recount_news = self._recount_news or {**self._flights[shown], "recount": False} != entry
+                self._flights[shown] = entry
+            if not self._recount_news or now - self._recount_told < RECOUNT_SHOWN_S:
+                return
+        else:
+            self._recounts = False
+        if self._recount_news:
+            self._recount_news, self._recount_told = False, now
+            self.changed.emit()
+        if entry is None:
+            self._recount_later(self._now().date())  # a list read meanwhile may have more
 
     def _read_flights_later(self):
         """«Вийти»: every flight's JSON is read in a thread (1.2 s on the GUI thread with many flights, 2026-12-10)."""
@@ -760,55 +1059,73 @@ class BlackBoxRuntime(QObject):
     def flights(self):
         return [flight for flight in self._flights if folder_key(flight["path"]) not in self._deleted]
 
+    @Property(str, notify=changed)
+    def flightsNote(self):
+        """Instead of an empty list: it is being read, there are none yet, or the folder does not open."""
+        return "" if self.flights else self._flights_note or NO_FLIGHTS
+
     @Slot()
     def reload(self):
-        """The window opened: read the journal in a thread (old summaries are counted again once)."""
+        """The window opened: read the journal in a thread."""
         self._read_flights_later()
 
     @Slot()
     def refresh(self):
-        self._flights_read((next(self._reading), list_flights(Path(self.folder), self._now().date())))
+        root, today = Path(self.folder), self._now().date()
+        self._flights_read((next(self._reading), list_flights(root, today), _box_note(root), today))
 
-    def _own(self, path) -> Path | None:
-        """A flight folder of this black box, never anything else."""
-        try:
-            folder = Path(str(path)).resolve()
-            root = Path(self.folder).resolve()
-        except OSError:
-            return None
-        if folder.parent != root or not _NAME.match(folder.name) or not (folder / HEADER).exists():
-            return None
-        return folder
-
-    @Slot(str, result="QVariantMap")
     def flightDetails(self, path):
-        folder = self._own(path)
-        if folder is None:
-            return {}
-        header = _read_json(folder / HEADER)
-        samples = read_jsonl(folder / "seconds.jsonl")
-        events = read_jsonl(folder / "events.jsonl")
-        summary = read_summary(folder)
-        finished = bool(summary)
-        running = self._log is not None and self._log.folder.resolve() == folder
-        if not finished and samples:
-            # The station was closed in flight: what was written still counts.
-            summary = summarize(samples, events, header.get("started", ""), "", samples[-1].get("t", 0))
-        return flight_journal.details(header, summary, samples, events, finished, running)
+        """The same at once, for the tests: the page asks by askFlight."""
+        return read_flight(self.folder, path)[0]
 
-    @Slot(str, str, result="QVariantList")
-    def flightVideos(self, path, videos_folder):
-        """The station's recordings (dvr) made during this flight, oldest first."""
-        folder = self._own(path)
-        if folder is None:
-            return []
-        summary = _read_json(folder / "summary.json")
-        started = _read_json(folder / HEADER).get("started", "")
-        return flight_journal.videos(videos_folder, started, summary.get("ended", ""))
+    @Slot(str, str)
+    def askFlight(self, path, videos_folder):
+        """What the page shows of a flight (detailsRead), then the station's recordings made during it (videosRead, oldest
+        first, again after each folder that answers). In threads: a long flight held the screen 0.9 s."""
+        root, key = self.folder, folder_key(path)
+        # Another flight chosen, or this one being deleted: its long reading stops and holds neither.
+        reading = Reading(stop=lambda: self._asked is not reading or key in self._deleted)
+        self._asked, self._page_waits = reading, True
+
+        def done(answer):
+            if self._asked is not reading:
+                return
+            self._page_waits = False  # a silent disk too: another folder may be chosen meanwhile
+            if answer is NO_ANSWER:
+                card = {"level": "warn", "title": SILENT_BOX, "text": ""}
+                self.detailsRead.emit(path, {"card": card})
+                return
+            details, started, ended = answer or ({}, "", "")
+            self.detailsRead.emit(path, details)
+            if ended:
+                self._ask_videos(path, videos_folder, started, ended)
+
+        self._asks.ask(
+            root, lambda: read_flight(root, path, reading), done, late=done, name="flight", silence=reading.silence
+        )
+
+    def _ask_videos(self, path, videos_folder, started, ended):
+        moved = self._settings.value(MOVED_VIDEOS, [])
+        places = {folder_key(videos_folder): (videos_folder, None)} if videos_folder else {}
+        for item in [moved] if isinstance(moved, str) else moved or []:
+            parent = Path(str(item)).parent
+            place = places.setdefault(folder_key(parent), (str(parent), []))
+            if place[1] is not None:  # the chosen folder is looked through whole
+                place[1].append(str(item))
+        found = {}
+
+        def done(videos):
+            if videos and videos is not NO_ANSWER:
+                found.update((folder_key(video["path"]), video) for video in videos)
+                self.videosRead.emit(path, sorted(found.values(), key=flight_journal.video_time))
+
+        for folder, items in places.values():
+            work = partial(flight_journal.videos, folder, started, ended, items)
+            self._asks.ask(folder, work, done, slow=True, late=done, name="flight-videos")
 
     @Slot(str, result=bool)
     def openFlight(self, path):
-        folder = self._own(path)
+        folder = flight_folder(self.folder, path)
         return bool(folder and self._open_url(QUrl.fromLocalFile(str(folder))))
 
     @Slot(str, result=bool)
@@ -908,13 +1225,15 @@ class BlackBoxRuntime(QObject):
         header["started"] = started.strftime("%Y-%m-%d %H:%M:%S")
         name = started.strftime("%Y-%m-%d_%H-%M-%S")
         camera = safe_name(header.get("camera", ""))
-        folder = Path(self.folder) / (f"{name} {camera}" if camera else name)
-        self._running = folder
-        self._deleted.pop(folder_key(folder), None)
+        name = f"{name} {camera}" if camera else name
         self._chart_wanted = None  # a browser that opens by itself would cover the flight
-        spare = self.spare_root / folder.name if self.spare_root else None
+        spare = self.spare_root / name if self.spare_root else None
         self._error, self._notice, self._notice_until = "", "", None
-        self._log = FlightLog(folder, header, clock=self._clock, spare=spare)
+        self._log = FlightLog(Path(self.folder) / name, header, clock=self._clock, spare=spare, new=True)
+        folder = self._running = self._log.files.home  # «name (2)» beside another station that began in the same second
+        spare = spare and spare.with_name(folder.name)
+        flight_keep.begun(folder)
+        self._deleted.pop(folder_key(folder), None)
         self.changed.emit()
         if self._log is not None:
             self._timer.start()
@@ -985,7 +1304,10 @@ class BlackBoxRuntime(QObject):
         flight_keep.ended(self._running)
         log, self._log, self._running = self._log, None, None
         self._notice = ""
-        summary = log.close(self._now().strftime("%Y-%m-%d %H:%M:%S"), until - time.monotonic())
+        try:
+            summary = log.close(self._now().strftime("%Y-%m-%d %H:%M:%S"), until - time.monotonic())
+        finally:
+            flight_keep.closed(log.files.home)
         saved = summary["folder"]
         short = summary.get("durationS", 0) < SHORT_FLIGHT_S and not (
             log.was_armed or any(x.get("armed") for x in log.samples)
