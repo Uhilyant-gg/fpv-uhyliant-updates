@@ -2581,6 +2581,110 @@ def test_a_throttle_moved_further_away_is_asked_about_again(tmp_path):
     assert press(1300), "nearer: the same question, answered"
 
 
+def a_drone_left_alone(tmp_path):
+    """A Copter without a receiver whose pilot is gone: ARM on channel 5, a slider on 7, a knob without a name on 6."""
+    world, (_a, _sa, link_a), (b, *_) = pilot_and_reader(tmp_path)
+    world.cut[id(link_a)] = True
+    world.now += 21
+    arm = {"channel": 4, "name": "ARM", "kind": "arm", "block": True, "armUs": [(1200, 2201)]}
+    slider = {"channel": 6, "name": "функція 201", "kind": "mode", "block": True, "slide": True, "ground": True}
+    about = {
+        **{"armed": True, "rcReceived": 0, "provider": "MAVLink", "fcSwitches": [arm, slider], "fcUnnamed": [5]},
+        **{"fcSwitchesKnown": True, "fcArmNamed": True, "fcFailsafe": "fs-thr"},
+    }
+
+    def see(mine, drone, look=True):
+        b._telemetry.telemetry = {**about, "rcChannels": drone, "rcHeld": drone}
+        b._actions.channels = mine
+        if look:
+            b._ask_status()
+            b._read_answers()
+
+    def press(mine, drone, look=True):
+        """A press 1.2 s after the last one. → the drone is being taken"""
+        see(mine, drone, look)
+        if b._asked:
+            b._asked = (b._asked[0], b._asked[1] - 1.2)
+        b.takeOver()
+        return b._claim is not None
+
+    return b, see, press
+
+
+def with_at(channel, value):
+    channels = [1500, 1500, 1600, 1500, 2012, 1400, 1400] + [988] * 9
+    channels[channel] = value
+    return channels
+
+
+TREMBLES = [
+    (5, 1700),
+    (6, 1700),
+    (2, 1000),
+    (5, 1500),
+    (6, 1500),
+    (2, 1700),
+]  # the last three: at the edge of «the same»
+
+
+@pytest.mark.parametrize("side", ["radio", "drone", "both"])
+@pytest.mark.parametrize("channel, value", TREMBLES)
+def test_a_question_outlives_a_value_that_trembles(tmp_path, channel, value, side):
+    """Review of PR 1107: 1700 and 1701 were two questions, and no press of 30 s took the drone."""
+    b, see, press = a_drone_left_alone(tmp_path)
+    theirs = with_at(0, 1500)[channel]
+
+    def now(n):
+        mine, drone = with_at(channel, value), with_at(0, 1500)
+        mine[channel] += (n % 2) * (side != "drone")
+        drone[channel] = theirs - (n % 2 if side == "drone" else (n // 2) % 2 if side == "both" else 0)
+        return mine, drone
+
+    assert not press(*now(1)) and b.handoverAsk and b.handoverAsked
+    for n in range(2, 10):
+        see(*now(n))
+        assert b.handoverAsked, n
+    assert press(*now(10), look=False), b.handoverHint
+
+
+@pytest.mark.parametrize("look", [True, False])
+@pytest.mark.parametrize(
+    "first, then",
+    [
+        ({5: 1700}, {5: 1740}),  # the knob was turned
+        ({5: 1700}, {5: 1700, 6: 1700}),  # one more channel
+        ({5: 1501}, {5: 1501, 6: 1501}),  # ... of two that tremble at the edge: 1 µs adds it
+        ({5: 1700}, {5: 1700, 2: 1000}),  # the throttle as well
+        ({2: 1750}, {2: 1450}),  # the throttle as far, on the other side
+        ({2: 1450}, {2: 1300}),
+    ],
+)
+def test_a_yes_to_one_picture_is_none_to_another(tmp_path, first, then, look):
+    b, _see, press = a_drone_left_alone(tmp_path)
+    drone = with_at(0, 1500)
+    before, after = ([places.get(ch, us) for ch, us in enumerate(drone)] for places in (first, then))
+    if first == {5: 1501}:
+        before[6] = 1500
+    assert not press(before, drone) and b.handoverAsked
+    assert not press(after, drone, look) and b.handoverAsked, "asked anew"
+    assert press(after, drone), "and answered"
+
+
+def test_the_drones_switch_that_moved_is_asked_about_again(tmp_path):
+    b, _see, press = a_drone_left_alone(tmp_path)
+    mine = with_at(5, 1700)
+    assert not press(mine, with_at(0, 1500)) and not press(mine, with_at(5, 1300)) and press(mine, with_at(5, 1300))
+
+
+def test_a_pilot_who_came_back_ends_the_question(tmp_path):
+    b, see, press = a_drone_left_alone(tmp_path)
+    mine, drone = with_at(5, 1700), with_at(0, 1500)
+    assert not press(mine, drone) and b.handoverAsked
+    b._may_be_taken = lambda: False
+    see(mine, drone)
+    assert not b.canTakeOver and not b.handoverAsked
+
+
 @pytest.mark.parametrize("step", [-60, 60])
 def test_a_throttle_that_creeps_is_measured_from_the_press(tmp_path, step):
     """Small steps away add up; towards the drone's they never ask again."""
