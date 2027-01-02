@@ -200,6 +200,7 @@ def build(rt):
 
     # A changed tunnel address re-creates the Windows tunnel (seconds without any link): never while a drone is flown.
     wireguard_hub.flying = lambda: bool(armed_or_unknown_in_flight()) or bool(rt.account.inFlight)
+    rt.account.changed.connect(lambda: wireguard_hub.flight_opened(rt.account.inFlight))
     wireguard_hub.over_tunnel = lambda: connections.over_tunnel(d.activeId) if d.activeId else None
     wireguard_hub.video_outside = lambda: connections.video_outside(d.activeId)
     wireguard_hub.heard_outside = lambda: connections.heard_outside(d.activeId)

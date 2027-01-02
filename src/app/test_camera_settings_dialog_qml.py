@@ -33,7 +33,7 @@ def make(cls_name, fields, slots=None):
 
 selected = {'c1': 'local'}
 PICKS = {'n': 0}
-chosen = []
+chosen, went_to = [], []
 LINKS = {'chosen': 'local',
          'local': {'address': '192.168.1.10', 'state': 'available', 'ok': True, 'reason': '', 'label': 'Локальна мережа'},
          'cloud': {'address': '10.47.1.0', 'state': 'unavailable', 'ok': False, 'reason': 'недоступно', 'label': 'Через WireGuard'},
@@ -68,7 +68,7 @@ Connections = make('Connections', {'presence': 'QVariantMap', 'statuses': 'QVari
                                    'cameraSetup': 'QVariantMap', 'bindStatus': 'QVariantMap', 'ipv6': 'QVariantMap'},
                    {'oursFor': ((str,), bool, lambda self, d: OURS),
                     'linksFor': ((str,), 'QVariantMap', lambda self, d: dict(LINKS)),
-                    'select': ((str, str), bool, lambda self, d, k: chosen.append(k) or True),
+                    'select': ((str, str), bool, lambda self, d, k: chosen.append(k) or went_to.append((d, k)) or True),
                     'addressFor': ((str, str), str, lambda self, d, k: ''),
                     'pushPortFor': ((str,), int, lambda self, d: 5600),
                     'linkPrefsFor': ((str,), 'QVariantMap', lambda self, d: {'order': list(PREFS['order']), 'allowed': dict(PREFS['allowed'])}),
@@ -328,6 +328,32 @@ for change, went in ((lambda: PICKS.update(n=PICKS['n'] + 1), []), (lambda: sele
     assert chosen == went, chosen
     del chosen[:]
     selected['c1'] = 'local'; objs['connectionsRuntime'].changed.emit()
+# «Дозволено» taken off WireGuard while the setup runs is the later word too.
+steps('absent')
+item('cameraLinkChoice-cloud').clicked.emit()
+PREFS['allowed']['cloud'] = False
+steps('ready')
+assert chosen == [], chosen
+PREFS['allowed']['cloud'] = True
+# Two cameras asked for it during one setup: both go over, and one that changed its mind stays.
+here = dialog.property('deviceId')
+for second_stays in (False, True):
+    steps('absent')
+    item('cameraLinkChoice-cloud').clicked.emit()
+    del went_to[:]
+    dialog.setProperty('deviceId', 'c2')
+    LINKS['cloud'] = {'address': '10.47.1.1', 'state': 'unavailable', 'ok': True}  # this one is in the tunnel's list already
+    objs['connectionsRuntime'].changed.emit()
+    for _ in range(5): app.processEvents()
+    item('cameraLinkChoice-cloud').clicked.emit()
+    if second_stays:
+        item('cameraLinkChoice-local').clicked.emit()
+    dialog.setProperty('deviceId', here)
+    LINKS['cloud'] = {'state': 'unconfigured', 'ok': False}
+    objs['connectionsRuntime'].changed.emit()
+    steps('ready')
+    assert sorted(went_to) == [(here, 'cloud'), ('c2', 'local' if second_stays else 'cloud')], went_to
+    del chosen[:]
 # The question about another station's hub goes with the choice: nothing is said over a hub that works.
 set_hub(state='absent', kept=True)
 item('cameraLinkChoice-cloud').clicked.emit()
