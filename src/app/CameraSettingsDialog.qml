@@ -65,10 +65,12 @@ Popup {
  // «Авто» (the station picks the way, ↑↓ is its order) or «Вручну» (one chosen way): the same switch as the backend's.
  readonly property bool autoKnown: ours && typeof connectionsRuntime.autoFor === "function"
  readonly property bool autoOn: autoKnown && (connectionsRuntime.statuses, connectionsRuntime.selected, connectionsRuntime.autoFor(deviceId))
- function setAutoMode(on) { if (autoKnown && on !== autoOn) connectionsRuntime.setAuto(deviceId, on) }
+ function setAutoMode(on) { if (on) hubFor = ""; if (autoKnown && on !== autoOn) connectionsRuntime.setAuto(deviceId, on) }
  readonly property bool hubKnown: typeof wireguardHub !== "undefined" && wireguardHub !== null
  // The pilot's choice, as on the home card's chips (never automatic).
  function choose(kind) {
+  hubFor = ""  // another choice: the camera does not go over when a setup ends
+  if (kind === "cloud" && hubKnown && wireguardHub.state === "installing") { hubFor = deviceId; return }
   if (kind === "cloud" && hubKnown && hubOff() && wireguardHub.canInstall) {
    // Another station's hub: whose it is and what the press takes from it is said first. The only way back to the
    // tunnel for a station without a group.

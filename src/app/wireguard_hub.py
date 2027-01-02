@@ -820,6 +820,7 @@ HUB_GONE_S = 3  # not this station's hub for so long = another one took it
 TUNNEL_LEFT_S = 30
 # A drone flown past the tunnel that is not heard there for so long may be on its way into it: its place is made ready.
 OUTSIDE_LOST_S = 5
+LIST_AGAIN_S = 5  # a list that waited and was not taken by the tunnel's task is sent again
 SETUP_ELSEWHERE_TEXT = (
     "Інша станція цього ПК саме зараз налаштовує WireGuard. Дочекайтеся, поки вона закінчить, і натисніть ще раз."
 )
@@ -1483,6 +1484,7 @@ class WireGuardHub(QObject):
         self._held_for_other = self._told_held = False  # a list waits for the landing of another station of this PC
         self._held = False  # such a list waits for the landing
         self._outside_at = None  # when that flight was last heard past the tunnel (None: not, or it is over it)
+        self._say_at = -1e18  # when such a list may be sent again (the tunnel's task did not take it)
         self._say_list = False  # this flight came back to the tunnel: another account's list may be in it
         self._own_at, self._was_own = -1e18, None  # when this station's hub was seen last (_watch_owner)
         self._was_kept = False  # was the hub here another station's at the last heartbeat (_watch_owner)
@@ -1821,19 +1823,19 @@ class WireGuardHub(QObject):
                 return
         else:
             way = True if member else self.over_tunnel()
-            if not way and not self._over_tunnel:
+            outside = not way and self.heard_outside()
+            if outside:
+                self._outside_at = self._clock()
+            elif not way and not self._over_tunnel and self._outside_at is not None:
                 # An answer in the tunnel cannot come first: another account's list may have taken the camera out of it.
-                if self.heard_outside():
-                    self._outside_at = self._clock()
-                elif self._outside_at is not None and self._clock() - self._outside_at >= OUTSIDE_LOST_S:
-                    way = True
+                way = self._clock() - self._outside_at >= OUTSIDE_LOST_S or way
             if way:
                 self._outside_at = None
                 if not self._over_tunnel:
                     self._say_list = True
                 self._over_tunnel, self._tunnel_at = True, self._clock()
             elif self._tunnel_at > -1e17:
-                if self._clock() - self._tunnel_at >= TUNNEL_LEFT_S and self.heard_outside():
+                if self._clock() - self._tunnel_at >= TUNNEL_LEFT_S and outside:
                     self._over_tunnel = False
             elif way is False or self.video_outside():
                 self._over_tunnel = False  # never heard in the tunnel in this flight, and its video does not need it
@@ -2074,7 +2076,7 @@ class WireGuardHub(QObject):
             return
         # A list that waited: for a landing, or only for another station of this PC.
         again = (self._held and not self._in_use()) or (
-            (self._held_for_other or self._say_list) and not self._must_yield()
+            (self._held_for_other or (self._say_list and self._clock() >= self._say_at)) and not self._must_yield()
         )
         if not again and not self._direct.due():
             return
@@ -2085,8 +2087,10 @@ class WireGuardHub(QObject):
         def work():
             try:
                 if again:
-                    self._held = self._held_for_other = self._say_list = False
-                    self._apply()
+                    self._held = self._held_for_other = False
+                    self._say_list, self._say_at = True, self._clock() + LIST_AGAIN_S
+                    taken, why = self._apply()
+                    self._say_list = not taken and why != "in flight"  # («in flight» waits by its own flag)
                 if self._direct.due():
                     moved = self._direct.tick()
                     self._knock_hub()

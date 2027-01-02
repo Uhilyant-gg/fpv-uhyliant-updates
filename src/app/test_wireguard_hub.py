@@ -2214,8 +2214,9 @@ def test_an_old_check_of_the_lan_never_ends_a_flight_over_the_tunnel(pc):
     assert key(1) in pc.tunnel.requests[-1]
 
 
+@pytest.mark.parametrize("heard", [1, 2])
 @pytest.mark.parametrize("was_in_it", [False, True])
-def test_a_drone_that_flies_out_of_the_lan_finds_its_place_in_the_tunnel(pc, was_in_it):
+def test_a_drone_that_flies_out_of_the_lan_finds_its_place_in_the_tunnel(pc, was_in_it, heard):
     first, second = pc.station(), pc.station("second-account")
     first.install()
     now = [100.0]
@@ -2225,8 +2226,8 @@ def test_a_drone_that_flies_out_of_the_lan_finds_its_place_in_the_tunnel(pc, was
     first.heartbeat()
     first.over_tunnel, first.heard_outside = lambda: False, lambda: True
     now[0] += wh.TUNNEL_LEFT_S
-    first.heartbeat()
-    first.heartbeat()
+    for _ in range(heard):
+        first.heartbeat()
     assert second.camera_config("cam-3", key(3)) and key(1) not in pc.tunnel.requests[-1]
     first.heard_outside = lambda: False  # out of Wi-Fi range; the last check of the LAN still says «available»
     for _ in range(wh.OUTSIDE_LOST_S):
@@ -2235,6 +2236,26 @@ def test_a_drone_that_flies_out_of_the_lan_finds_its_place_in_the_tunnel(pc, was
         first.directTick()
     assert key(1) in pc.tunnel.requests[-1]
     assert not second.camera_config("cam-4", key(4), ["203.0.113.5:51847"]), "and it keeps it"
+
+
+def test_a_list_that_the_task_did_not_take_goes_again(pc):
+    first = pc.station()
+    first.install()
+    now = [100.0]
+    first._clock = lambda: now[0]
+    flying(first)
+    sent, apply = [], first._backend.apply
+    first._backend.apply = lambda text: sent.append(text) or (False, "task refused")
+    first._say_list = True
+    for _ in range(wh.LIST_AGAIN_S):
+        first.directTick()
+        now[0] += 1
+    assert len(sent) == 1, "not every second"
+    first._backend.apply = lambda text: sent.append(text) or apply(text)
+    for _ in range(3 * wh.LIST_AGAIN_S):
+        first.directTick()
+        now[0] += 1
+    assert len(sent) == 2 and key(1) in pc.tunnel.requests[-1]
 
 
 def test_a_flight_whose_sign_cannot_be_written_is_known_by_its_mark(pc):

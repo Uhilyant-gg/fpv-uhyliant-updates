@@ -306,6 +306,31 @@ steps('installing')
 item('cameraHubNo').clicked.emit()
 steps('ready')
 assert chosen == [] and not visible('cameraHubAsk')
+# Another network, or «Авто», picked meanwhile is the last word; WireGuard pressed again waits for the end as well.
+set_hub(kept=False)
+for other in ('cameraLinkChoice-local', 'cameraLinkMode-auto'):
+    steps('absent')
+    item('cameraLinkChoice-cloud').clicked.emit()
+    item(other).clicked.emit()
+    steps('ready')
+    assert 'cloud' not in chosen, (other, chosen)
+    AUTO['on'] = False; objs['connectionsRuntime'].changed.emit()
+    del chosen[:]
+steps('absent')
+item('cameraLinkChoice-cloud').clicked.emit()
+item('cameraLinkChoice-local').clicked.emit()
+LINKS['cloud'] = {'address': '10.47.1.0', 'state': 'unavailable', 'ok': True}
+objs['connectionsRuntime'].changed.emit()
+for _ in range(5): app.processEvents()
+item('cameraLinkChoice-cloud').clicked.emit()
+assert chosen == ['local'], ('the setup still runs', chosen)
+steps('ready')
+assert chosen == ['local', 'cloud']
+del chosen[:]
+LINKS['cloud'] = {'state': 'unconfigured', 'ok': False}
+set_hub(state='absent', kept=True)
+objs['connectionsRuntime'].changed.emit()
+for _ in range(5): app.processEvents()
 Account = make('Account', {'inFlight': bool})
 flight = Account(inFlight=True)
 engine.rootContext().setContextProperty('account', flight)
@@ -512,14 +537,15 @@ print('ok')
 
 
 def _run(kind, extra_env=None):
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONUTF8="1", QT_QUICK_BACKEND="software")
     env.update(extra_env or {})
     result = subprocess.run(
-        [sys.executable, "-c", SCRIPT, kind],
+        [sys.executable, "-", kind],
         cwd=Path(__file__).resolve().parent,
         env=env,
         capture_output=True,
-        text=True,
+        input=SCRIPT,  # longer than a command line of Windows may be
+        encoding="utf-8",
         timeout=60,
     )
     assert result.returncode == 0, result.stdout + result.stderr
