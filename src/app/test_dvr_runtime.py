@@ -88,7 +88,7 @@ def make(tmp_path):
         opened = []
         runtime = DvrRuntime(
             settings=settings,
-            own_factory=FakePipeline,
+            own_factory=kwargs.pop("own_factory", FakePipeline),
             clock=clock,
             now=lambda: datetime(2026, 11, 27, 12, 0, 0),
             default_folder=str(tmp_path / "Videos" / "FPV Uhyliant"),
@@ -1148,7 +1148,7 @@ def test_whatever_the_disks_do_the_record_goes_on(make, tmp_path, disks, monkeyp
     rec_off(runtime, disks)
     said, level = "Запис збережено: " + now.name, "info"
     if when == "in flight" and chosen == "full":
-        said = "Запис збережено частинами (2): " + began.name
+        said = f"Запис збережено частинами (2): {began.name} у папці {began.parent}; {now.name} у папці {good}"
     elif when == "in flight" and chosen != "well":
         said += f" у папці {good}. Ще частина запису на диску, який не відповідає: {began.parent}."
         level = "error"
@@ -1386,7 +1386,431 @@ def test_the_start_finds_cut_records_on_the_disks_that_answer(make, tmp_path, di
     disks.state["usb"] = "hangs"
     runtime.joinLeftovers()
     assert disks.until(lambda: seen == [parts])
-    assert runtime._unjoined() == [str(known)], "not forgotten: its disk has not said that it is gone"
+    assert disks.until(
+        lambda: runtime._unjoined() == [str(known)]
+    ), "not forgotten: its disk has not said that it is gone"
+
+
+@pytest.mark.parametrize("away", ("no folder", "an error"))
+def test_a_cut_record_on_a_disk_that_is_not_there_waits_for_it(make, tmp_path, disks, monkeypatch, away):
+    """Audit 2026-12-31: a stick that was out at the start took its unfinished record out of the list for good."""
+    monkeypatch.setattr(dvr_join, "Background", contextlib.nullcontext)
+    monkeypatch.setattr(dvr_runtime, "AWAY_LOOK_S", 0.05)
+    seen = []
+
+    def joiner(path, cancel):
+        seen.append(Path(path))
+        return dvr_join.Result("whole")
+
+    runtime, sink = on_three_disks(make, tmp_path, disks)
+    runtime._joiner = joiner
+    runtime._folder = str(tmp_path / "second")
+    runtime._fallbacks = []
+    stick = tmp_path / "usb"
+    parts = stick / ("FPV_2026-11-26_09-00-00" + dvr_join.PARTS_SUFFIX)
+    runtime._settings.setValue(dvr_runtime.UNJOINED_KEY, [str(parts)])
+    if away == "an error":
+        parts.mkdir(parents=True)
+        disks.state["usb"] = "gone"
+    runtime.joinLeftovers()
+    disks.until(lambda: False, 0.3)
+    assert runtime._unjoined() == [str(parts)] and not seen
+    assert runtime.start() and disks.until(lambda: runtime.recording)
+    disks.state["usb"] = "well"
+    parts.mkdir(parents=True, exist_ok=True)
+    disks.until(lambda: False, 0.3)
+    assert not seen, "nothing is mended while a record runs"
+    disks.ticks(runtime, sink, 2)
+    rec_off(runtime, disks)
+    assert disks.until(lambda: seen == [parts] and str(parts) not in runtime._unjoined()), "found by itself"
+    assert disks.until(lambda: not runtime._away_timer.isActive())
+
+
+@pytest.fixture(scope="module")
+def cut(tmp_path_factory):
+    """A real record of the own recorder that a power cut ended in the middle of its third half a second."""
+    from PySide6.QtCore import QCoreApplication
+
+    import test_dvr_own as own
+
+    app = QCoreApplication.instance() or QCoreApplication([])  # without one no timer starts
+    data, fragments = own.on_its_own_thread(lambda: own.unfinished_record(tmp_path_factory.mktemp("cut")))
+    yield data[: fragments[2][0]]
+    del app
+
+
+def really_joining(make, **kwargs):
+    kwargs.setdefault("join_worker", lambda job: job())
+    return make(joiner=dvr_join.join, **kwargs)
+
+
+def test_a_stick_pulled_out_in_flight_has_its_record_mended_when_it_is_back(make, tmp_path, cut):
+    """Review of PR 1095: the record went on in the spare folder, REC off «mended» a path that was not there, and the
+    cut file was forgotten for good."""
+
+    class Cut(FakePipeline):
+        whole, packets = False, 5
+
+        def start(self):
+            self.path.write_bytes(cut)
+
+        def send(self, frame):
+            return True
+
+    runtime, sink, spare = on_a_usb_disk(
+        make, tmp_path, joiner=dvr_join.join, join_worker=lambda job: job(), own_factory=Cut
+    )
+    assert runtime.start()
+    sink.videoFrameChanged.emit(FakeFrame())
+    first = runtime.current_path()
+    (tmp_path / "usb").rename(tmp_path / "pocket")
+    runtime._move("not-growing")
+    sink.videoFrameChanged.emit(FakeFrame())
+    FakePipeline.instances[0].finish(failed=True)
+    second = FakePipeline.instances[1]
+    second.whole = True
+    runtime.stop()
+    second.finish()
+    assert runtime._unjoined() == [str(first)] and runtime._away_timer.isActive()
+    (tmp_path / "pocket").rename(tmp_path / "usb")
+    runtime.resetFolder()
+    after = really_joining(make)  # the next start, and the chosen folder is another one
+    after.joinLeftovers()
+    assert dvr_join.join(first).status == "whole" and first.stat().st_size > 1000 and after._unjoined() == []
+
+
+@pytest.mark.parametrize("kind", ("a cut file", "parts"))
+def test_a_stick_pulled_out_before_its_record_is_mended_is_waited_for(make, tmp_path, cut, kind, volumes):
+    """Review of PR 1095: «nothing to do» was said of a path that was not there."""
+    stick, jobs = tmp_path / "usb", []
+    stick.mkdir()
+    volumes[stick] = "1"
+    if kind == "parts":
+        record = left_in_parts(stick)
+        for part in record.glob("0*.mp4"):
+            shutil.copy(clip_of(tmp_path), part)
+        made = record.with_suffix(".mp4")
+    else:
+        record = made = stick / "FPV_2026-11-26_09-00-00.mp4"
+        record.write_bytes(cut)
+    runtime = really_joining(make, join_worker=jobs.append)
+    runtime._settings.setValue(dvr_runtime.UNJOINED_KEY, [str(record)])
+    runtime.joinLeftovers()
+    stick.rename(tmp_path / "pocket")
+    del volumes[stick]
+    jobs.pop()()
+    assert runtime._unjoined() == [str(record)] and runtime._away_timer.isActive() and runtime.status == ""
+    runtime._look_away()
+    assert runtime._unjoined() == [str(record)] and runtime._away_timer.isActive() and not jobs
+    (tmp_path / "pocket").rename(stick)
+    volumes[stick] = "1"
+    runtime._look_away()  # a minute later
+    jobs.pop()()
+    assert runtime._unjoined() == [] and not runtime._away_timer.isActive()
+    assert dvr_join.join(made).status == "whole"
+
+
+def test_a_record_deleted_before_it_is_mended_is_not_waited_for(make, tmp_path, cut):
+    record, jobs = videos(tmp_path) / "FPV_2026-11-26_09-00-00.mp4", []
+    record.parent.mkdir(parents=True)
+    record.write_bytes(cut)
+    runtime = really_joining(make, join_worker=jobs.append)
+    runtime.joinLeftovers()
+    record.unlink()
+    jobs.pop()()
+    assert runtime._unjoined() == [] and not runtime._away_timer.isActive()
+
+
+@pytest.fixture
+def volumes(monkeypatch):
+    """{root folder: the number of the stick there}; the later fits first."""
+    there = {}
+
+    def serial(folder):
+        return next((number for root, number in reversed(there.items()) if str(folder).startswith(str(root))), "")
+
+    monkeypatch.setattr(dvr_runtime.disk_kind, "serial", serial)
+    monkeypatch.setattr(dvr_runtime.disk_kind, "own_letters", lambda: [str(root) for root in there])
+    return there
+
+
+def waiting_on_a_stick(make, tmp_path, cut, volumes):
+    """A cut record on the stick number 1, known to the station, which is closed then."""
+    stick = tmp_path / "usb"
+    record = stick / "FPV" / "FPV_2026-11-26_09-00-00.mp4"
+    record.parent.mkdir(parents=True)
+    record.write_bytes(cut)
+    volumes[stick] = "1"
+    before = really_joining(make, join_worker=lambda job: None)
+    before._settings.setValue(dvr_runtime.UNJOINED_KEY, [str(record)])
+    before._settings.setValue(dvr_runtime.MOVED_KEY, [str(record)])
+    before.joinLeftovers()
+    return stick, record
+
+
+def test_another_stick_under_the_same_letter_does_not_forget_the_record(make, tmp_path, cut, volumes):
+    """Review of PR 1095: the letter was the same, the file was not there, so it was «no more»."""
+    stick, record = waiting_on_a_stick(make, tmp_path, cut, volumes)
+    stick.rename(tmp_path / "pocket")
+    record.parent.mkdir(parents=True)  # another stick with a folder of the same name
+    volumes[stick] = "2"
+    runtime = really_joining(make)
+    runtime.joinLeftovers()
+    assert runtime._unjoined() == [str(record)] and runtime._away_timer.isActive() and runtime.status == ""
+    runtime._join_done(record, dvr_join.Result("away"))  # its number stays, whatever is under the letter now
+    assert runtime._volumes() == {str(record): "1"}
+    shutil.rmtree(stick)
+    (tmp_path / "pocket").rename(stick)
+    volumes[stick] = "1"
+    runtime._look_away()
+    assert dvr_join.join(record).status == "whole" and runtime._unjoined() == []
+
+
+def test_the_same_stick_under_another_letter_has_its_record_mended(make, tmp_path, cut, volumes):
+    stick, record = waiting_on_a_stick(make, tmp_path, cut, volumes)
+    other = tmp_path / "F"
+    now = Path(str(other) + str(record)[len(record.drive) :])
+    now.parent.parent.parent.mkdir(parents=True)
+    stick.rename(now.parent.parent)
+    del volumes[stick]
+    volumes[other] = "1"
+    runtime = really_joining(make)
+    runtime.joinLeftovers()
+    assert dvr_join.join(now).status == "whole" and runtime._unjoined() == []
+    assert runtime.moved_recordings() == [str(now)], "«Відео» shows it where it is now"
+
+
+@pytest.mark.parametrize("serial", ["1", ""])
+def test_a_folder_that_is_gone_from_its_disk_is_said_once_and_not_asked_each_minute(
+    make, tmp_path, cut, volumes, serial
+):
+    stick, record = waiting_on_a_stick(make, tmp_path, cut, volumes)
+    shutil.rmtree(record.parent)
+    volumes[stick] = serial
+    runtime = really_joining(make)
+    runtime.joinLeftovers()
+    if serial:
+        assert runtime._unjoined() == [] and not runtime._away_timer.isActive()
+        assert str(record.parent) in runtime.status and runtime.statusLevel == "info"
+    else:  # the disk says nothing
+        assert runtime._unjoined() == [str(record)] and runtime._away_timer.isActive() and runtime.status == ""
+
+
+def test_a_record_of_an_older_version_has_no_number_and_waits_as_before(make, tmp_path, cut, volumes):
+    stick, record = waiting_on_a_stick(make, tmp_path, cut, volumes)
+    runtime = really_joining(make)
+    runtime._settings.remove(dvr_runtime.VOLUMES_KEY)
+    shutil.rmtree(stick)
+    runtime.joinLeftovers()
+    assert runtime._unjoined() == [str(record)] and runtime._away_timer.isActive()
+
+
+def clip_of(tmp_path):
+    from test_video_library import clip
+
+    path = tmp_path / "clip.mp4"
+    return path if path.exists() else clip(path)
+
+
+def test_a_found_record_is_kept_in_the_list_and_a_deleted_one_leaves_it(make, tmp_path, monkeypatch):
+    """Camera 2's file is found only by its folder; the next start may have another one."""
+    parts = left_in_parts(videos(tmp_path))
+    runtime, _ = joining(make, tmp_path)
+    runtime.join.answer = "failed"
+    runtime.joinLeftovers()
+    assert runtime._unjoined() == [str(parts)]
+    monkeypatch.setattr(dvr_runtime, "_to_bin", lambda path, given_up: False)
+    runtime.deleteRecording(str(parts))
+    assert runtime._unjoined() == [str(parts)]
+    monkeypatch.setattr(dvr_runtime, "_to_bin", lambda path, given_up: True)
+    runtime._with_file = lambda path, work, done, **kwargs: done(work())
+    runtime.deleteRecording(str(parts))
+    assert runtime._unjoined() == []
+
+
+GB = 1024**3
+
+
+def on_a_pc(make, tmp_path, monkeypatch, room, **kwargs):
+    """The chosen folder and the usual spare one on «C», the PC's other disks by their letters; ``room``: {letter: free}."""
+    for letter in room:
+        (tmp_path / letter).mkdir()
+    others = [str(tmp_path / letter / "FPV Uhyliant") for letter in room if letter != "C"]
+    asked = []
+
+    def other_disks(folders):
+        asked.append(list(folders))
+        return others
+
+    runtime, sink = recording(make, tmp_path, other_disks=other_disks, **kwargs)
+    runtime._folder = str(tmp_path / "C" / "chosen")
+    runtime._fallbacks = [str(tmp_path / "C" / "spare")]
+    monkeypatch.setattr(dvr, "free_bytes", lambda p: next(f for letter, f in room.items() if letter in Path(p).parts))
+    runtime.asked = asked
+    return runtime, sink
+
+
+def test_all_usual_places_on_one_full_disk_leave_the_other_disks(make, tmp_path, monkeypatch):
+    """Audit 2026-12-31, finding 15: the chosen folder and every spare one are on C: on most PCs."""
+    runtime, sink = on_a_pc(make, tmp_path, monkeypatch, {"C": 0, "D": 50 * GB})
+    other = tmp_path / "D" / "FPV Uhyliant"
+    assert runtime.start() and runtime.current_path().parent == other
+    assert runtime.asked == [[str(tmp_path / "C" / "chosen"), str(tmp_path / "C" / "spare")]]
+    assert str(other) in runtime.status and runtime.moved_recordings() == [str(runtime.current_path())]
+
+
+def test_the_other_disks_are_not_asked_while_a_usual_place_takes_the_record(make, tmp_path, monkeypatch):
+    runtime, sink = on_a_pc(make, tmp_path, monkeypatch, {"C": GB, "D": 50 * GB})
+    (tmp_path / "C" / "chosen").write_bytes(b"not a folder")
+    assert runtime.start() and runtime.current_path().parent == tmp_path / "C" / "spare"
+    assert runtime.asked == [] and not list((tmp_path / "D").iterdir())
+
+
+def test_a_slow_usual_place_wins_over_the_other_disks(make, tmp_path, disks, monkeypatch):
+    """Review of PR 1095: after 1.5 s of a sleeping Videos folder the record went to D:."""
+    runtime, sink = on_a_pc(make, tmp_path, monkeypatch, {"C": GB, "D": 50 * GB}, disk=None)
+    (tmp_path / "C" / "chosen").write_bytes(b"not a folder")
+    disks.state["spare"] = "hangs"
+    runtime.start()
+    disks.until(lambda: False, 0.6)
+    assert not runtime.recording and runtime.asked == []
+    disks.state["spare"] = "well"
+    assert disks.until(lambda: runtime.recording) and runtime.current_path().parent == tmp_path / "C" / "spare"
+    assert runtime.asked == [] and not list((tmp_path / "D").iterdir())
+
+
+def test_the_question_about_the_other_disks_is_not_asked_on_the_screens_thread(make, tmp_path, disks, monkeypatch):
+    monkeypatch.setattr(dvr_runtime, "OTHER_WAIT_S", 0.2, raising=False)
+    runtime, sink = on_a_pc(make, tmp_path, monkeypatch, {"C": 0, "D": 50 * GB}, disk=None)
+    stands, threads = threading.Event(), []
+    runtime._other_disks = lambda folders: threads.append(threading.current_thread()) or stands.wait(20) and []
+    began = time.monotonic()
+    runtime.start()
+    assert time.monotonic() - began < 0.2
+    assert disks.until(lambda: runtime.canStart) and not runtime.recording
+    assert runtime.status == dvr.problem_text("low-space")
+    assert threads and threading.main_thread() not in threads
+    stands.set()
+
+
+def test_nothing_is_made_on_another_disk_that_is_refused(make, tmp_path, monkeypatch):
+    """Review of PR 1095: an empty «FPV Uhyliant» was left on a full D:, and a record began with 501 MB there."""
+    rooms = {"C": 0, "D": 19 * GB, "F": None, "G": 21 * GB}
+    runtime, sink = on_a_pc(make, tmp_path, monkeypatch, rooms)
+    assert runtime.start() and runtime.current_path().parent == tmp_path / "G" / "FPV Uhyliant"
+    assert not list((tmp_path / "D").iterdir()) and not list((tmp_path / "F").iterdir())
+
+
+@pytest.mark.parametrize("there", ("nothing", "the person's folder"))
+def test_a_folder_made_for_the_probe_goes_when_the_probe_fails(tmp_path, monkeypatch, there):
+    folder = tmp_path / "D" / "a" / "FPV Uhyliant"
+    (tmp_path / "D").mkdir()
+    if there != "nothing":
+        folder.mkdir(parents=True)
+
+    def refuses(**_):
+        raise PermissionError(13, "read only")
+
+    monkeypatch.setattr(dvr.tempfile, "mkstemp", refuses)
+    assert dvr.check_folder(folder) == "folder-unavailable"
+    assert folder.exists() is (there != "nothing") and (there != "nothing" or not list((tmp_path / "D").iterdir()))
+
+
+def test_an_answer_of_another_disk_that_comes_too_late_leaves_no_folder(make, tmp_path, disks, monkeypatch):
+    monkeypatch.setattr(dvr_runtime, "OTHER_WAIT_S", 0.2, raising=False)
+    runtime, sink = on_a_pc(make, tmp_path, monkeypatch, {"C": 0, "D": 50 * GB, "F": 50 * GB}, disk=None)
+    disks.state["D"] = "hangs"
+    runtime.start()
+    assert disks.until(lambda: runtime.recording)
+    assert runtime.current_path().parent == tmp_path / "F" / "FPV Uhyliant"
+    disks.state["D"] = "well"
+    assert disks.until(lambda: disks.standing == 0 and not runtime.asks.silent(tmp_path / "D" / "FPV Uhyliant"))
+    assert not list((tmp_path / "D").iterdir())
+
+
+def test_a_record_leaves_10_gb_on_another_disk_and_goes_to_no_second_one(make, tmp_path, monkeypatch):
+    room = {"C": 0, "D": 21 * GB, "F": 500 * GB}
+    runtime, sink = on_a_pc(make, tmp_path, monkeypatch, room)
+    assert runtime.start() and runtime.current_path().parts[-3] == "D"
+    sink.videoFrameChanged.emit(FakeFrame())
+    room["D"] = 11 * GB
+    runtime._look_free()
+    assert runtime.recording
+    room["D"] = 10 * GB - 1
+    runtime._look_free()
+    FakePipeline.instances[0].finish()
+    assert not runtime.recording and runtime.status == dvr.problem_text("disk-full")
+    assert not list((tmp_path / "F").iterdir()) and len(FakePipeline.instances) == 1
+
+
+def test_the_persons_own_folder_keeps_its_small_limits_also_on_another_disk(make, tmp_path, monkeypatch):
+    room = {"C": 0, "D": 21 * GB}
+    runtime, sink = on_a_pc(make, tmp_path, monkeypatch, room)
+    assert runtime.start() and runtime.current_path().parts[-3] == "D"
+    runtime.stop()
+    FakePipeline.instances[0].finish()
+    runtime._folder = str(tmp_path / "D" / "FPV Uhyliant")
+    room["D"] = GB
+    assert runtime.start()
+    sink.videoFrameChanged.emit(FakeFrame())
+    runtime._look_free()
+    assert runtime.recording
+
+
+def test_the_other_disks_are_those_no_folder_is_on(monkeypatch):
+    asked = []
+    monkeypatch.setattr(dvr.disk_kind, "inner_letters", lambda but: asked.append(but) or ["D:"])
+    if dvr_runtime.os.name == "nt":
+        assert dvr.other_disks(["c:\\Users\\x\\Videos", "F:\\rec"]) == ["D:\\FPV Uhyliant"]
+        assert asked == [{"c:", "F:"}]
+
+
+@pytest.mark.parametrize("stopped", ("by REC", "by an error"))
+def test_every_file_of_the_record_is_named_with_its_folder(make, tmp_path, stopped):
+    """NEW 8 of 2.1.54: «частинами (2)» named one file and no folder."""
+    runtime, sink, spare = on_a_usb_disk(make, tmp_path)
+    assert runtime.start()
+    sink.videoFrameChanged.emit(FakeFrame())
+    runtime._move("disk-full")
+    sink.videoFrameChanged.emit(FakeFrame())
+    first, second = FakePipeline.instances
+    first.finish()
+    if stopped == "by REC":
+        runtime.stop()
+    second.finish(failed=stopped != "by REC")
+    assert second.path.parent == spare
+    for path in (first.path, second.path):
+        assert f"{path.name} у папці {path.parent}" in runtime.status
+
+
+@pytest.mark.parametrize("which", ("the first", "the last", "the only one"))
+@pytest.mark.parametrize("closing", (False, True))
+def test_a_file_that_got_pictures_and_is_empty_is_said(make, tmp_path, which, closing):
+    """NEW 9 of 2.1.54: its part of the flight was gone and the line said only «збережено»."""
+    runtime, sink, spare = on_a_usb_disk(make, tmp_path)
+    assert runtime.start()
+    sink.videoFrameChanged.emit(FakeFrame())
+    if which != "the only one":
+        runtime._move("disk-full")
+        sink.videoFrameChanged.emit(FakeFrame())
+    for pipeline in FakePipeline.instances:
+        pipeline.packets = 1
+    empty = FakePipeline.instances[0 if which == "the first" else -1]
+    empty.path.write_bytes(b"")
+    runtime.stop()
+    if not closing:
+        FakePipeline.instances[0].finish()
+    if which != "the only one":
+        FakePipeline.instances[-1].finish()
+    elif closing:
+        FakePipeline.instances[0].finish()
+    assert runtime.statusLevel == "error" and empty.path.exists(), runtime.status
+    if which == "the only one":
+        assert runtime.status == dvr.problem_text("recorder-failed")
+    elif which == "the first" and closing:
+        assert f"не відповідає: {empty.path.parent}" in runtime.status, "its end may still come"
+    else:
+        assert f"її файл порожній: {empty.path.name} у папці {empty.path.parent}." in runtime.status
 
 
 def test_a_disk_that_takes_no_file_over_4_gb_gets_the_next_one(make, tmp_path, monkeypatch):
@@ -1565,11 +1989,23 @@ def test_a_join_that_fails_leaves_the_record_in_parts_and_the_next_start_joins_i
     )
     assert runtime.statusLevel == "error" and runtime.parts_states() == {} and runtime.canStart
     assert runtime.playRecording(str(directory)) and runtime.opened == [str(directory)], "a click opens the folder"
+    # The next starts: what is known is not said again (NEW 7 of 2.1.54), something new is.
+    third, _ = joining(make, tmp_path)
+    third.join.answer = "failed"
+    assert third.joinLeftovers() == 1 and third.join.calls == [directory] and third.status == ""
+    with dvr_join.part_file(directory, 2).open("ab") as part:
+        part.write(b"more")
+    fourth, _ = joining(make, tmp_path)
+    fourth.join.answer = "failed"
+    assert fourth.joinLeftovers() == 1 and fourth.status == runtime.status
+    fourth.join.answer = "no-space"
+    fourth.joinLeftovers()
+    assert "замало місця" in fourth.status, "that one waits for the pilot"
     # The next start of the station: joined by itself.
     again, _ = joining(make, tmp_path)
     assert again.joinLeftovers() == 1
     final = dvr_join.final_path(directory)
-    assert final.exists() and not directory.exists()
+    assert final.read_bytes() == b"frameframemore" and not directory.exists()
     assert again.status == "Запис зібрано в один файл: " + final.name and again.statusLevel == "info"
 
 

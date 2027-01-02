@@ -297,7 +297,6 @@ def test_after_the_event_loop_the_last_looks_hold_nothing(app):
 LIVES_WITH_THE_STATION = {
     "DisplayPortScreen": "MspRuntime makes it in its constructor",
     "MainThreadGc": "install(), once",
-    "Previewer": "VideoLibrary makes it in its constructor",
     "Throttle": "TelemetryRouter makes it in its constructor",
     "WindowMemory": "main.py makes it once, a child of the main window",
 }
