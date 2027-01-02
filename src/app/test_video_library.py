@@ -217,11 +217,114 @@ def test_a_preview_on_a_disk_that_hangs_never_holds_the_screen(tmp_path, preview
     assert until(lambda: not asks.silent(tmp_path / "usb") and len(asked) == 2)
 
 
-def test_a_deletion_waits_until_the_preview_lets_go_of_the_file(tmp_path, previews):
+def test_a_deletion_waits_until_the_preview_lets_go_of_the_file(tmp_path, previews, monkeypatch):
+    import av
+
+    import dvr_runtime
+
     previewer, asks, got, until = previews
-    path, gone = clip(tmp_path / "a.mp4"), []
+    path, gone, opened = clip(tmp_path / "a.mp4"), [], threading.Event()
+
+    def slow(path, picture, stop):
+        with av.open(path):
+            opened.set()
+            stop.wait(10)
+            time.sleep(0.4)
+        return None, 0.0
+
+    monkeypatch.setattr(vl, "first_picture", slow)
     previewer.ask([("a", path)])
+    assert until(opened.is_set)
     previewer.release(path)
-    asks.ask(tmp_path, lambda: os.remove(path) or "deleted", gone.append, 10, slow=True)
-    assert until(lambda: gone) and gone == ["deleted"] and not os.path.exists(path)
+    asks.ask(tmp_path, lambda: dvr_runtime._to_bin(path, threading.Event()), gone.append, 10, slow=True)
+    assert until(lambda: gone) and gone == [True] and not os.path.exists(path)
     assert got == []
+
+
+def test_a_video_that_takes_long_does_not_make_its_disk_silent(tmp_path, previews, monkeypatch):
+    """Review of PR 1095: a long cut file hid the videos of a healthy disk and nothing could be deleted there."""
+    previewer, asks, got, until = previews
+    goes_on, out = threading.Event(), []
+    monkeypatch.setattr(vl, "PREVIEW_S", 0.1)
+    monkeypatch.setattr(vl, "first_picture", lambda *_: (goes_on.wait(20), 1.0))
+    previewer.ask([("a", str(tmp_path / "a.mp4"))])
+    try:
+        until(lambda: False, 0.3)
+        for slow in (True, False):
+            asks.ask(tmp_path, lambda: "answers", out.append, 5, slow=slow)
+        assert until(lambda: len(out) == 2) and out == ["answers", "answers"]
+    finally:
+        goes_on.set()
+    until(lambda: not any(lane.running for lane in asks._lanes.values()))
+
+
+def test_an_unfinished_video_is_not_opened_for_a_preview(tmp_path, previews, monkeypatch):
+    import av
+
+    previewer, asks, got, until = previews
+    path = tmp_path / "a.mp4"
+    path.write_bytes(b"\0\0\0\x1cftyp" + bytes(20) + b"\0\0\0\x08free\0\0\0\x08free\0\0\0\x10moov" + bytes(500))
+    opened = []
+    monkeypatch.setattr(av, "open", lambda *a, **k: opened.append(a))
+    previewer.ask([("a", str(path))])
+    assert until(lambda: got) and got == [("a", "", 0.0)] and not opened
+    assert not (tmp_path / "cache").exists(), "it is looked at again when it is mended"
+
+
+def test_a_disk_that_wakes_slowly_still_gives_the_picture(tmp_path, previews, monkeypatch):
+    """Review of PR 1095: the time ran from before the file was opened, and «no picture» was kept for ever."""
+    import av
+
+    previewer, asks, got, until = previews
+    path, real = clip(tmp_path / "a.mp4"), av.open
+    monkeypatch.setattr(vl, "PICTURE_S", 0.3)
+    monkeypatch.setattr(av, "open", lambda *a, **k: time.sleep(0.5) or real(*a, **k))
+    previewer.ask([("a", path)])
+    assert until(lambda: got) and got[0][1]
+
+
+def test_a_picture_there_was_no_time_for_is_looked_for_again(tmp_path, previews, monkeypatch):
+    previewer, asks, got, until = previews
+    path = clip(tmp_path / "a.mp4")
+    monkeypatch.setattr(vl, "PICTURE_S", -1.0)
+    previewer.ask([("a", path)])
+    assert until(lambda: got) and got[0][1] == "" and round(got[0][2]) == 2
+    assert not (tmp_path / "cache" / "a.json").exists()
+
+
+def test_no_new_previews_in_flight_while_recording_or_when_the_page_is_left(tmp_path, previews, monkeypatch):
+    from PySide6.QtCore import QObject, Signal
+
+    class Source(QObject):
+        changed = Signal()
+        recordingChanged = Signal()
+        recordingsChanged = Signal()
+
+    _, asks, _, until = previews
+    dvr, box, looked = Source(), Source(), []
+    dvr.recording, dvr.asks, box.active = False, asks, True
+    monkeypatch.setattr(vl, "first_picture", lambda path, *_: looked.append(path[-1]) or (False, 1.0))
+    library = vl.VideoLibrary(dvr, box, cache=tmp_path / "cache")
+    library._opened = True
+
+    def show(*names):
+        rows = [{"key": name, "path": str(tmp_path / name), "note": ""} for name in names]
+        library._show(rows, {}, {})
+        until(lambda: False, 0.1)
+
+    show("1")
+    assert looked == [], "a flight is on"
+    dvr.recording, box.active = True, False
+    box.changed.emit()
+    show("1")
+    assert looked == [], "a recording is on"
+    dvr.recording = False
+    dvr.recordingChanged.emit()
+    assert until(lambda: looked == ["1"])
+    box.active = True
+    show("2")
+    library.leave()
+    box.active = False
+    box.changed.emit()
+    show("2")
+    assert looked == ["1"], "the page is left"

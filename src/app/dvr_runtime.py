@@ -66,6 +66,7 @@ OTHER_WAIT_S = 5.0  # one of the PC's other disks, and the question which they a
 SPARE_NEXT_S = 1.5  # a disk that hangs never hides the healthy one after it
 RESUME_LOOK_S = 4.0  # a broken recorder's own folder, before the spare ones (all within RESUME_WAIT_S)
 END_WAIT_S = 3.0  # REC off: the file's size is waited for this long
+LET_GO_TRIES = 3  # a second each (crash_mp4.is_held): a video to be deleted is open somewhere
 LEFTOVERS_S = 30.0  # the start: a long list of records is read through for those cut short
 MOVE_WAIT_S = 30.0  # no spare folder answers this long: there is none
 # The station's own recorder (dvr_own.py, owner 2026-12-24): one file that opens after a crash, nothing to join. When its
@@ -824,7 +825,8 @@ class DvrRuntime(QObject):
                 self._others.update(folder_key(folder) for folder in folders)
                 return first_good(folders, other, lambda path: done(problem, path), together=False)
 
-            return self.asks.ask("other disks", lambda: self._other_disks(known), found, OTHER_WAIT_S)
+            which = partial(self._other_disks, known)  # its thread must not hold the runtime (folder_asks)
+            return self.asks.ask("other disks", which, found, OTHER_WAIT_S)
 
         if first is None:
             return to_spares("")
@@ -1676,7 +1678,12 @@ def _weigh(path: Path, empty_goes: bool) -> int | None:
 def _to_bin(path, given_up) -> bool:
     from PySide6.QtCore import QFile
 
-    if not Path(path).is_file() or given_up.is_set():
+    if not Path(path).is_file():
+        return False
+    for _ in range(LET_GO_TRIES):  # the preview of this video may still read it: it lets go within a picture
+        if given_up.is_set() or not crash_mp4.is_held(path):
+            break
+    if given_up.is_set():
         return False  # given up: the pilot was told that the disk does not answer, so it is not deleted later
     result = QFile.moveToTrash(str(path)) if hasattr(QFile, 'moveToTrash') else False
     if result[0] if isinstance(result, tuple) else result:

@@ -22,6 +22,7 @@ from PySide6.QtGui import QImage
 import app_paths
 import os
 
+import crash_mp4
 import dvr
 import dvr_join
 import flight_journal
@@ -32,7 +33,7 @@ from json_store import read_json_dict, write_json_atomic
 
 AUDIO_BITRATE = 128_000
 THUMB_WIDTH = 192
-PREVIEW_S = 8.0  # a disk that gives no first frame within this is silent
+PREVIEW_S = 8.0  # previews are not taken from a folder that gives no first frame within this, until it gives it
 PICTURE_S = 2.0  # a video with no picture to be decoded is left after this
 FOLDER_S = 5.0  # a folder that gives no list within this is named, and the others are shown
 
@@ -198,13 +199,15 @@ def listing(rows: list, spans: list[dict], today: date, skip: str = "") -> list[
     return found
 
 
-def first_picture(path: str, picture: Path, stop: threading.Event) -> tuple[bool, float]:
-    """(the first frame of ``path`` is saved as ``picture``, a small JPEG; the video's length in seconds)."""
+def first_picture(path: str, picture: Path, stop: threading.Event) -> tuple[bool | None, float]:
+    """(the first frame of ``path`` is saved as ``picture``, a small JPEG; the video's length in seconds). None: there was
+    no time for it, or the disk did not read: another time there may be one."""
     import av  # noqa: PLC0415 - PyAV only when a video is looked at
 
-    seconds, until = 0.0, time.monotonic() + PICTURE_S
+    seconds = 0.0
     try:
         with av.open(path) as container:
+            until = time.monotonic() + PICTURE_S  # the disk may have slept until now
             seconds = max(0, container.duration or 0) / av.time_base
             if not container.streams.video:
                 return False, seconds
@@ -212,22 +215,26 @@ def first_picture(path: str, picture: Path, stop: threading.Event) -> tuple[bool
             stream.codec_context.thread_count = 1  # a flight may run beside it
             for packet in container.demux(stream):
                 if stop.is_set() or time.monotonic() > until:
-                    break
+                    return None, seconds
                 for frame in packet.decode():
                     height = max(1, round(THUMB_WIDTH * frame.height / frame.width))
                     small = frame.reformat(THUMB_WIDTH, height, "rgb24").to_ndarray().tobytes()
                     image = QImage(small, THUMB_WIDTH, height, 3 * THUMB_WIDTH, QImage.Format_RGB888)
                     picture.parent.mkdir(parents=True, exist_ok=True)
                     return image.save(str(picture), "JPG", 85), seconds
-    except (av.FFmpegError, OSError, ValueError):
+    except OSError:
+        return None, seconds
+    except (av.FFmpegError, ValueError):
         pass
     return False, seconds
 
 
 def _preview(path: str, cache: Path, key: str, stop: threading.Event) -> tuple[str, float]:
+    if crash_mp4.is_unfinished(path):
+        return "", 0.0  # FFmpeg reads a cut one from end to end; it gets its picture when it is mended
     picture = cache / f"{key}.jpg"
     saved, seconds = first_picture(path, picture, stop)
-    if (saved or seconds) and not stop.is_set():
+    if (saved or seconds) and saved is not None and not stop.is_set():
         try:
             write_json_atomic(cache / f"{key}.json", {"seconds": seconds})
         except OSError:
@@ -236,15 +243,17 @@ def _preview(path: str, cache: Path, key: str, stop: threading.Event) -> tuple[s
 
 
 class Previewer(QObject):
-    """The first frame (a small JPEG) and the length of one video at a time, read in the thread of its folder's long
-    questions: a disk that hangs holds no thread more, and a deletion waits there until the file is let go."""
+    """The first frame (a small JPEG) and the length of one video at a time, read in a lane of its own beside its folder's
+    questions: a video that takes long says nothing of its disk, whose list and deletions go on meanwhile. ``allowed``:
+    False = no new one now."""
 
     done = Signal(str, str, float)  # key, the picture file ("" = none), seconds
 
-    def __init__(self, cache: Path, asks: FolderAsks):
+    def __init__(self, cache: Path, asks: FolderAsks, allowed=lambda: True):
         super().__init__()
         self.cache = Path(cache)
         self._asks = asks
+        self._allowed = allowed
         self._queue: list[tuple[str, str]] = []
         self._current: tuple[str, str] | None = None
         self._stop = threading.Event()
@@ -254,6 +263,10 @@ class Previewer(QObject):
         self._queue = [item for item in items if item != self._current or self._stop.is_set()]
         self._next()
 
+    def go_on(self):
+        """``allowed`` may say another thing now."""
+        self._next()
+
     def release(self, path: str):
         """The file is about to be deleted: let go of it."""
         self._queue = [item for item in self._queue if item[1] != path]
@@ -261,12 +274,16 @@ class Previewer(QObject):
             self._stop.set()
 
     def _next(self):
-        if self._current is not None or not self._queue:
+        if self._current is not None or not self._queue or not self._allowed():
             return
         key, path = self._current = self._queue.pop(0)
         self._stop = threading.Event()
         work = partial(_preview, path, self.cache, key, self._stop)
-        self._asks.ask(Path(path).parent, work, self._took, PREVIEW_S, slow=True)
+        folder = Path(path).parent
+        if self._asks.silent(folder):
+            self._took(NO_ANSWER)
+        else:
+            self._asks.ask(folder / ":previews:", work, self._took, PREVIEW_S, slow=True)
 
     def _took(self, answer):
         key, _ = self._current
@@ -295,8 +312,11 @@ class VideoLibrary(QObject):
         self._previews: dict[str, dict] = {}
         self._disk: dict = {"text": "", "low": False, "filled": 0.0}
         self._opened = False
-        self._previewer = previewer or Previewer(self._cache, self._asks)
+        self._previewer = previewer or Previewer(self._cache, self._asks, self._may_preview)
         self._previewer.done.connect(self._previewed)
+        if previewer is None:
+            dvr_runtime.recordingChanged.connect(self._previewer.go_on)
+            black_box.changed.connect(self._previewer.go_on)
         dvr_runtime.recordingsChanged.connect(self._follow)
 
     @Property("QVariantList", notify=changed)
@@ -312,9 +332,19 @@ class VideoLibrary(QObject):
     def disk(self):
         return dict(self._disk)
 
+    def _may_preview(self):
+        """Not while a flight or a recording is on: the processor and the disk are theirs."""
+        return not self._dvr.recording and not self._box.active
+
     def _follow(self):
         if self._opened:
             self.reload()
+
+    @Slot()
+    def leave(self):
+        """«Відео» is closed: nobody waits for its pictures."""
+        self._opened = False
+        self._previewer.ask([])
 
     @Slot()
     def reload(self):
@@ -405,7 +435,7 @@ class VideoLibrary(QObject):
         missing = [(i["key"], i["path"]) for i in items if i["key"] not in self._previews and not i["note"]]
         self.changed.emit()
         self.previewsChanged.emit()
-        self._previewer.ask(missing)
+        self._previewer.ask(missing if self._opened else [])
 
     def _remember(self, key, picture, seconds):
         self._previews[key] = {

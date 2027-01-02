@@ -78,6 +78,10 @@ click("recordingDelete")
 assert video.exists() and get("videoPage").property("closeBlocked")
 click("recordingDeleteCancel")
 assert video.exists() and not get("videoPage").property("closeBlocked")
+assert library._opened
+get("videoPage").deleteLater()
+QTest.qWait(150)
+assert not library._opened, "nobody waits for the pictures of a closed page"
 print("OK")
 sys.stdout.flush()
 os._exit(0)
