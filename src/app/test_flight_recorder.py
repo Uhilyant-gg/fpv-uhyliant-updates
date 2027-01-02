@@ -262,7 +262,7 @@ def test_the_logs_of_an_own_flight_without_telemetry_wait_until_nobody_flies(tmp
     assert (path / fr.CAMERA_LOGS / "logread.txt").exists()
     done, path = pull("b", lambda: False)
     assert not done and tries == [] and now[0] == camera_logs.LATER_S, "not for ever"
-    assert "довго керувала інша" in (path / fr.CAMERA_LOGS / "README.txt").read_text(encoding="utf-8")
+    assert "не стало відомо" in (path / fr.CAMERA_LOGS / "README.txt").read_text(encoding="utf-8")
 
     def deleted():
         import shutil
@@ -272,6 +272,48 @@ def test_the_logs_of_an_own_flight_without_telemetry_wait_until_nobody_flies(tmp
 
     done, path = pull("c", deleted)
     assert not done and not path.exists(), "a deleted flight does not come back"
+
+
+def test_a_failed_try_and_a_moment_of_not_known_do_not_end_the_wait(tmp_path):
+    """Review of PR 1098: after one failed try «being asked» counted as another pilot, and the logs were given up."""
+    now, tries = [0.0], []
+
+    @contextmanager
+    def shell_for(host):
+        tries.append(now[0])
+        if len(tries) < 3:
+            raise OSError("no answer")
+        yield Shell(0, [])
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    free = lambda: now[0] >= 120 and now[0] not in (150.0, 180.0)  # noqa: E731 - asked again for two looks
+    done = camera_logs.pull(tmp_path, lambda: "192.0.2.10", shell_for, sleep=sleep, elsewhere=lambda: True, free=free)
+    assert done and tries == [120.0, 210.0, 240.0]
+    assert "logread.txt" in [p.name for p in (tmp_path / fr.CAMERA_LOGS).iterdir()]
+
+
+def test_waiting_for_the_logs_asks_only_what_is_known_already():
+    now, told = [1000.0], [None]
+    known = {"flown_by_other": False, "being_asked": False, "flown_unsure": False}
+
+    class Agent:
+        def __getattr__(self, name):
+            return lambda _device: known[name]  # leave_alone, which may log in, is not there
+
+    free = camera_logs.Free(Agent(), lambda _c, since: told[0] is not None and told[0] > since, lambda: now[0])
+    assert not free("c1"), "no word of anybody is not «nobody»"
+    told[0] = 1001.0
+    assert free("c1")
+    for word in known:
+        known[word] = True
+        now[0] += 10
+        assert not free("c1")
+        known[word] = False
+        assert not free("c1"), "the group's word is from before it"
+        told[0] = now[0] + 1
+        assert free("c1")
 
 
 def test_only_an_own_flight_waits_for_its_logs():

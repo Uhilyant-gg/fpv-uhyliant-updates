@@ -87,23 +87,28 @@ def pull(
     give one address or several (the live connection, the tunnel address, the record's, where it was seen last):
     each is tried in turn. elsewhere() True = another station flies the camera: its one core is the pilot's, no login
     (bench, 2027-01-01: a viewer who left took the pilot's second video from 25 to 5 fps). Asked before every try. free() True = the camera and the group say that
-    nobody flies it: given for a flight of this station's own, whose logs are then read later instead of never."""
+    nobody flies it: given for a flight of this station's own, whose logs are then read later instead of never. It is asked
+    before each later try too; «not known» only makes the try wait, LATER_S in all."""
     out = Path(folder) / flight_recorder.CAMERA_LOGS
     last_error = ""
     tried: list[str] = []
+    waits, rounds = False, int(LATER_S // max(wait_s, 1))
     for attempt in range(max(1, tries)):
         if attempt:
             sleep(wait_s)
-        if elsewhere():
+        if not free() if waits else elsewhere():
             if free is None:
                 leave(folder, "дроном керує інша станція, його логи читає вона.")
                 return False
+            waits = True
+            if not Path(folder).is_dir():
+                return False  # the flight was deleted meanwhile
             leave(folder, "дроном керує інша станція. Прочитаю, коли ніхто не летітиме.")
-            if not _wait_free(folder, free, wait_s, sleep):
+            rounds = _wait_free(folder, free, rounds, wait_s, sleep)
+            if not rounds:
                 if Path(folder).is_dir():
-                    leave(folder, "дроном довго керувала інша станція.")
+                    leave(folder, "так і не стало відомо, що дроном уже ніхто не керує.")
                 return False
-            return pull(folder, host_for, shell_for, tries - attempt, wait_s, sleep, lambda: not free())
         hosts = _hosts(host_for)
         if not hosts:
             last_error = last_error or "адреса камери невідома"
@@ -124,14 +129,34 @@ def pull(
     return False
 
 
-def _wait_free(folder, free, wait_s, sleep) -> bool:
-    for _ in range(int(LATER_S // max(wait_s, 1))):
+def _wait_free(folder, free, rounds, wait_s, sleep) -> int:
+    """How many rounds of waiting are left when nobody flies (at least 1), 0 = not any more."""
+    for left in range(rounds, 0, -1):
         sleep(wait_s)
         if not Path(folder).is_dir():
-            return False  # the flight was deleted meanwhile
+            return 0  # the flight was deleted meanwhile
         if free():
-            return True
-    return False
+            return left
+    return 0
+
+
+class Free:
+    """Nobody flies the camera, by what the station knows already: no login of its own on a camera another pilot may be
+    flying (review of PR 1098). The group says «nobody» after the last moment the camera or the group named a pilot, and
+    nothing known now says otherwise; not known is never «free»."""
+
+    def __init__(self, agent, nobody_flies_since, clock=time.monotonic):
+        self._agent, self._nobody_since, self._clock = agent, nobody_flies_since, clock
+        self._flown_at = {}
+
+    def __call__(self, device) -> bool:
+        now = self._clock()
+        since = self._flown_at.setdefault(device, now)
+        agent = self._agent
+        if agent.flown_by_other(device) or agent.being_asked(device) or agent.flown_unsure(device):
+            self._flown_at[device] = now
+            return False
+        return bool(self._nobody_since(device, since))
 
 
 class Seat:
