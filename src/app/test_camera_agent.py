@@ -469,7 +469,7 @@ def test_the_pilot_reads_how_long_this_camera_really_holds(tmp_path):
     agent._status = {"holdLive": True, "holdMs": 600000}
     agent.setHoldSeconds(600)
     assert agent.holdNote == "" and agent.held_seconds() == 600
-    agent._status = {"holdLive": True, "holdMs": 600000, "heldMs": 2500}
+    agent._session, agent._status = True, {"holdLive": True, "holdMs": 600000, "heldMs": 2500}
     assert agent.holdNote == "" and agent.held_seconds() == 2.5, "the former pilot's sticks are held for their own time"
 
 
@@ -1863,9 +1863,7 @@ def test_only_the_messages_an_ardupilot_does_not_send_are_asked_for(tmp_path, ag
 
     attitude = mavlink.MAVLink_attitude_message(1, 0.1, 0.1, 0.1, 0, 0, 0)
     hud = mavlink.MAVLink_vfr_hud_message(1.0, 1.0, 90, 10, 5.0, 0.0)
-    got = mav_stream_asks(
-        tmp_path, agent_binary, mav_beat(), [(0, 99, attitude), (0, 4, hud)], seconds=14.0
-    )
+    got = mav_stream_asks(tmp_path, agent_binary, mav_beat(), [(0, 99, attitude), (0, 4, hud)], seconds=14.0)
     assert 30 not in stream_ids(got)
     assert min(at for at, m in got if m.param1 == 74) > 8.0
     assert set(stream_ids(got)) == STREAMS - {30}
