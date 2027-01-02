@@ -214,7 +214,7 @@ class KeyRotation(QObject):
             return self.nothing()
         self._put("unsure", dict(mark, sure=int(self._clock())))
         self._wait_on()
-        QTimer.singleShot(0, self._look)  # the caller keeps the new session first
+        QTimer.singleShot(0, self, self._look)  # the caller keeps the new session first
         self.changed.emit()
 
     def _found(self, groups, more=False) -> None:

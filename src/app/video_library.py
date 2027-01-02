@@ -291,7 +291,7 @@ class Previewer(QObject):
         # No answer: the disk is silent, the picture is asked for again with the next list.
         if answer is not NO_ANSWER and not self._stop.is_set():
             self.done.emit(key, *(answer or ("", 0.0)))
-        QTimer.singleShot(0, self._next)
+        QTimer.singleShot(0, self, self._next)
 
 
 class VideoLibrary(QObject):

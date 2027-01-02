@@ -367,7 +367,7 @@ class CameraPreparation(QObject):
         if device_id == self._opening or not self.blockFor(device_id).get("ask"):
             return False
         press = self._pressed[device_id] = object()
-        QTimer.singleShot(int(who_flies.WAIT_S * 1000), lambda: self._end_press(device_id, press))
+        QTimer.singleShot(int(who_flies.WAIT_S * 1000), self, lambda: self._end_press(device_id, press))
         self.changed.emit()
         if not self.ask_who_flies(device_id):
             self._end_press(device_id)
@@ -433,7 +433,7 @@ class CameraPreparation(QObject):
         if device_id not in self._driven:
             self._next.pop(device_id, None)
         for wait in (PREPARED_WAIT_S, UNCHECKED_WAIT_S):  # «▶» is free again by itself
-            QTimer.singleShot(int(wait * 1000) + 100, self.changed.emit)
+            QTimer.singleShot(int(wait * 1000) + 100, self, self.changed.emit)
 
     def _settle(self, device_id):
         self._answered[device_id] = self._clock()

@@ -1303,7 +1303,7 @@ class FcLinkRuntime(QObject):
                 self._may_listen = self._may_listen or self._listening
             self.changed.emit()
             if self._active and device == self._device():
-                QTimer.singleShot(int(wait * 1000), self._start)
+                QTimer.singleShot(int(wait * 1000), self, self._start)
             return
         entry = dict(self._store.get(device, {}))
         if result is not None:
