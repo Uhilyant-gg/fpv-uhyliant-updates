@@ -166,8 +166,9 @@ NEITHER = "не бачила"
 WAIT = "що вмикають ваші тумблери: зачекайте"
 
 
-def mavlink(story, clock, options=16, arm=5, autopilot=3, more=None):
-    """``story``: (seconds after the one before, OFF / ON = a heartbeat, a list = the AUX channels, None = only time)."""
+def mavlink(story, clock, options=16, arm=5, autopilot=3, more=None, receiver=8, mode=b"FLTMODE_CH"):
+    """``receiver``: how many channels the drone's own receiver gives (RC_CHANNELS.chancount).
+    ``story``: (seconds after the one before, OFF / ON = a heartbeat, a list = the AUX channels, None = only time)."""
     worker, sender, reader = MavlinkWorker("udpin:127.0.0.1:0", 115200), mav.MAVLink(None, 1, 1), mav.MAVLink(None)
 
     def feed(message):
@@ -180,8 +181,8 @@ def mavlink(story, clock, options=16, arm=5, autopilot=3, more=None):
     def names():
         for n in range(1, options + 1):
             feed(sender.param_value_encode(b"RC%d_OPTION" % n, float({arm: 153, **(more or {})}.get(n, 0)), 9, 1, 1))
-        if options == 16:
-            feed(sender.param_value_encode(b"FLTMODE_CH", 6.0, 9, 1, 1))
+        if options == 16 and mode:
+            feed(sender.param_value_encode(mode, 6.0, 9, 1, 1))
 
     named = False
     for wait, what in story:
@@ -196,7 +197,7 @@ def mavlink(story, clock, options=16, arm=5, autopilot=3, more=None):
                 named = True
         elif what is not None:
             channels = [1500, 1500, 1000, 1500, *what]
-            feed(sender.rc_channels_encode(0, len(channels), *channels, *[0] * (18 - len(channels)), 255))
+            feed(sender.rc_channels_encode(0, receiver, *channels, *[0] * (18 - len(channels)), 255))
     return worker._snapshot()
 
 
@@ -259,6 +260,114 @@ def test_no_name_yet_and_no_switch_up_is_an_arm_read_low(clock, story, low, kind
     drone = mavlink(story, clock, options=3)
     check(answer(drone, "MAVLink", [LOW] * 4, kind), low)
     check(answer(drone, "MAVLink", [UP, LOW, LOW, LOW], kind), WAIT)
+
+
+# --- No receiver of its own: the channels come over IP only, RC_CHANNELS counts 0 and still carries their values ---------
+NO_DATA = "Немає даних польотника про канали дрона"
+NAMED_ROWS = [r for r in MAV_ROWS if not r[2] and "zeros" not in r[0] and "PX4" not in r[0]]
+
+
+@pytest.mark.parametrize("kind", [ACCEPT, TAKE])
+@pytest.mark.parametrize("name, story, more, low, up", NAMED_ROWS, ids=[r[0] for r in NAMED_ROWS])
+def test_an_ardupilot_without_a_receiver_is_compared_as_any_other(clock, name, story, more, low, up, kind):
+    if story[0][1] not in (OFF, ON):
+        story = [(1, OFF), *story]  # whose channels they are is known from its first heartbeat on
+    read = mavlink(story, clock, receiver=0, **more)
+    if kind == TAKE and not name.startswith("ground"):
+        # Main's answers to these rows: the channels of a gone pilot stay as he left them, and say nothing.
+        low, up = NO_DATA, "Зачекайте" if up == "Зачекайте" else NO_DATA  # a lost heartbeat comes before the channels
+    check(answer(read, "MAVLink", A_LOW, kind), low)
+    check(answer(read, "MAVLink", A_UP, kind), up)
+
+
+@pytest.mark.parametrize("left", [1500, UP])
+def test_on_the_ground_only_the_live_pilots_switches_are_compared(clock, left):
+    """A relay's knob the pilot left up: «Забрати» as on main, nothing is read back. «Прийняти» as with a receiver: a raised
+    function must stand as his."""
+    drone = mavlink([(1, OFF), (0.2, [LOW, UP, left, LOW])], clock, receiver=0, more={7: RELAY})
+    check(answer(drone, "MAVLink", [LOW, UP, LOW, LOW], TAKE), "")
+    check(answer(drone, "MAVLink", [LOW, UP, left, LOW], TAKE), "спрацює")
+    check(answer(drone, "MAVLink", [LOW, UP, LOW, LOW], ACCEPT), "як у дрона")
+    check(answer(drone, "MAVLink", [LOW, UP, left, LOW], ACCEPT), "")
+
+
+def test_a_live_pilot_hands_over_a_drone_without_a_receiver(clock):
+    drone = mavlink(BY_SWITCH, clock, receiver=0)
+    check(answer(drone, "MAVLink", A_UP, ACCEPT, state="active"), "")
+    check(answer(drone, "MAVLink", [UP, LOW, LOW, LOW], ACCEPT), "«режими польоту» (канал 6): у дрона 2012, у вас 988")
+    check(answer(drone, "MAVLink", A_UP, ACCEPT, throttle=1400), "Газ")
+    for apart, expected in ((95, ""), (105, "канал 6")):  # the same 100 µs as with a receiver
+        check(answer(drone, "MAVLink", [UP, UP - apart, LOW, LOW], ACCEPT), expected)
+
+
+RTL = 4
+
+
+@pytest.mark.parametrize("kind", [ACCEPT, TAKE])
+@pytest.mark.parametrize(
+    "aux, more, mine, expected",
+    [
+        (A_UP, {"options": 7}, [UP, UP, LOW, UP], NO_DATA),  # what is on channel 8 is not read yet
+        ([UP, UP, 0, 0], {"options": 7}, [UP, UP, LOW, UP], NO_DATA),  # nor was it ever given to the drone
+        (A_UP, {"options": 0}, A_UP, NO_DATA),
+        (A_UP, {"mode": None}, [UP, LOW, LOW, LOW], NO_DATA),  # the answer about the mode channel was lost
+        (A_UP, {"mode": b"MODE_CH"}, [UP, LOW, LOW, LOW], NO_DATA),  # a rover: this station does not read it
+        ([UP, UP, 0, 0], {"more": {8: RTL}}, [UP, UP, LOW, UP], "«RTL» (канал 8): у дрона 0, у вас 2012"),
+        ([UP, UP, 0, 0], {"more": {8: RTL}}, A_UP, "«RTL» (канал 8): у дрона 0, у вас 988"),
+        (A_UP, {"options": 0, "autopilot": 12}, A_UP, NO_DATA),  # PX4 counts its channels itself
+    ],
+)
+def test_without_a_receiver_nothing_is_missed(clock, aux, more, mine, expected, kind):
+    story = [(1, OFF), (0.3, [LOW, *aux[1:]]), (0.3, aux), (0.5, ON), (0.2, aux), (0.8, ON), (0.2, aux)]
+    check(
+        answer(mavlink(story, clock, receiver=0, **more), "MAVLink", mine, kind), NO_DATA if kind == TAKE else expected
+    )
+
+
+@pytest.mark.parametrize("state", ["failsafe", "hold", "active"])
+@pytest.mark.parametrize("release", [None, 0])
+@pytest.mark.parametrize("throttle", [1600, 1000, 1400])
+def test_the_pilots_station_is_gone_and_the_drone_has_no_receiver(clock, throttle, release, state):
+    """ArduPilot does not clear the channels when they end: RC_Channels::read_input returns at once, and RC_CHANNELS shows the
+    last ones for ever. With FS_THR_ENABLE 0 the copter flies on at 1600, and a throttle at 1000 would drop it. Refused, as
+    on main (PR 1085 is for that); a release (0 on every channel) gives zeros on a Copter 4.0: the same."""
+    drone = Ardu()
+    drone.names({5: 153})
+    drone.heartbeat(False)
+    last = [1500, 1500, 1000, 1500, LOW, UP, *[LOW] * 10, 0, 0]
+    drone.send(drone.out.rc_channels_encode(0, 0, *last, 255))
+    last[2], last[4] = 1600, UP
+    for second in range(26):
+        clock[0] += 1
+        shown = [0] * 18 if second and release == 0 else last
+        drone.heartbeat(True)
+        drone.send(drone.out.rc_channels_encode(0, 0, *shown, 255))
+    read = drone.telemetry()
+    assert read["armed"] is True and read["rcReceived"] == 0
+    assert read["rcChannels"] == ([] if release == 0 else last[:16])
+    for aux in ([UP, UP, *[LOW] * 10], [LOW] * 12):
+        check(answer(read, "MAVLink", aux, TAKE, throttle=throttle, state=state), NO_DATA)
+
+
+@pytest.mark.parametrize(
+    "count, raw, shown, receiver",
+    [
+        (0, [1500] * 16, [1500] * 16, ""),  # this station's own ones, in a message that calls the receiver healthy
+        (0, [1500] * 8 + [65535] * 8, [1500] * 8 + [0] * 8, ""),
+        (0, [0] * 16, [], ""),
+        (8, [1500] * 16, [1500] * 8, "8 каналів"),
+        (16, [1500] * 16, [1500] * 16, "16 каналів"),
+    ],
+)
+def test_the_stations_own_channels_are_not_a_receiver(clock, count, raw, shown, receiver):
+    health = 0x10000
+    drone = Ardu()
+    drone.heartbeat(False)
+    drone.send(drone.out.rc_channels_encode(0, count, *raw, 0, 0, 255))
+    drone.send(drone.out.sys_status_encode(health, health, health, 0, 16000, 100, 90, 0, 0, 0, 0, 0, 0))
+    read = drone.telemetry()
+    assert read["rcChannels"] == shown and read["rcReceived"] == count
+    assert ca.own_receiver(read) == receiver
 
 
 RELAY, TURTLE, ICE = 28, 151, 179

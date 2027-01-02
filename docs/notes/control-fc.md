@@ -252,7 +252,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     match (refusing would lock an ArduPilot too old for RCn_OPTION even when an unused AUX is all that reads up); that ArduPilot with every AUX read low is taken only after landing, told so; an engine switch set by ICE_START_CHAN (older ArduPlane) or a plain pass-through output (SERVOn_FUNCTION)
     is not read, as on main; turtle as one of FLTMODEn (not read, the mode switch is not compared on the ground; its motors need the throttle raised); a function
     whose LOW acts (gripper release) still fires at the handover; a link in the very last slot (CLI) beside an ARM switch looks unused (MSP_MODE_RANGES_EXTRA, 238, is not read); an
-    ArduPilot without a receiver sends chancount 0 = `[]`, with the motors on it can be neither accepted nor taken (as on main); an ArduPilot that never answers
+    ArduPilot without a receiver counts 0 channels, their 16 values are used (`rcReceived` 0) for «Прийняти» only, once every switch and FLTMODE_CH is named (FLTMODE_CH 0, a rover's MODE_CH: refused); «Забрати» as before, refused with the motors on: with the pilot gone they stay at his last ones for ever (`RC_Channels::read_input`), PR 1085; an ArduPilot that never answers
     all RCn_OPTION and shows no channels is told «Зачекайте» for ever; a reversed ArduPilot ARM switch (RCn_REVERSED + RC_OPTIONS
     ALLOW_SWITCH_REV) is not known; a stick-armed ArduPilot cannot be taken in the air by a station that joined in flight;
     `_arm_guard` and `ArmHold.apply` use the raw `armed is False`, the handover the fresh one: no fault while the state is shown (ARM up with a stale

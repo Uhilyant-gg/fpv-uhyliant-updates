@@ -444,6 +444,17 @@ ARM_SETTLES_S = 1.1
 WHO_WAIT_S = 12  # the side readers of a camera just opened wait this long at most to hear who flies it
 
 
+def _without_receiver(telemetry: dict, kind) -> dict:
+    """An ArduPilot without a receiver (rcReceived 0): its 16 values count only for «Прийняти», and only when nothing can be
+    missed (a switch without its name never is compared). For «Забрати» the pilot is gone: ArduPilot goes on showing his last
+    values for ever (RC_Channels::read_input returns before any of them is changed), and nothing says whether the drone still
+    flies on that throttle (FS_THR_ENABLE 0) or is in its failsafe. Then no channels, as the drone counts them."""
+    known = telemetry.get("fcSwitchesKnown") is not False and arm_block.mode_channel_named(telemetry.get("fcSwitches"))
+    if telemetry.get("rcReceived") != 0 or (kind != TAKE_KIND and known):
+        return telemetry
+    return {**telemetry, "rcChannels": [], "rcSinceArmed": None}
+
+
 class CameraAgent(QObject):
     changed = Signal()
     cameraTarget = Signal(object)  # the camera's own tracker, a line a tracked frame (parse_camera_target)
@@ -4866,6 +4877,7 @@ class CameraAgent(QObject):
         telemetry = getattr(self._telemetry, "telemetry", None) or {}
         if (getattr(self._fc_link, "stream_device", "") or self._device) != self._device:
             telemetry = {}  # the last camera's controller: its data are still the ones read (_switch_map)
+        telemetry = _without_receiver(telemetry, kind)
         if self._arm_unsettled(telemetry):
             return "Станція перевіряє, чи працюють мотори. Зачекайте секунду."
         armed, switches = telemetry.get("armed"), telemetry.get("fcSwitches")
@@ -4899,7 +4911,9 @@ class CameraAgent(QObject):
         elif self._claim:
             # Watched on while the claim waits: begun anew with every answer it would never settle, and a lost «Забрати»
             # would not be sent again on a drone in its failsafe (its ARM reads low while the motors run).
-            self._arm_unsettled(getattr(self._telemetry, "telemetry", None) or {})
+            self._arm_unsettled(
+                _without_receiver(getattr(self._telemetry, "telemetry", None) or {}, self._claim.get("kind"))
+            )
         else:
             self._arm_apart_at = None  # the next offer looks anew
         if hint != self._match_hint:

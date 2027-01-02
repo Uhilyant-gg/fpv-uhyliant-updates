@@ -18,7 +18,7 @@ back and stable. Like every other reason it only holds the switch of a drone KNO
 from __future__ import annotations
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
-from fc_switches import ARDU_ARM_US
+from fc_switches import ARDU_ARM_US, MODE_CHANNEL
 from number_utils import number_or_none as _number
 from preflight_check import problems as _preflight_problems
 
@@ -75,6 +75,12 @@ def main_entries(switches) -> list[dict]:
         return "PREARM" in names and not any(n.startswith("ARM") for n in names)
 
     return [s for s in switches or [] if isinstance(s, dict) and not only_prearm(s)]
+
+
+def mode_channel_named(switches) -> bool:
+    """An ArduPilot's list says where its flight modes are. A rover's or a boat's never does here (MODE_CH is not read), and
+    the answer may be lost: then the mode channel would be compared by nobody."""
+    return any(MODE_CHANNEL in str(s.get("name")) for s in switches or [] if isinstance(s, dict))
 
 
 def _in(value, ranges) -> bool:
