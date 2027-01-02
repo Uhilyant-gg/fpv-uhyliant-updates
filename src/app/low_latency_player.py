@@ -27,6 +27,7 @@ from PySide6.QtMultimedia import QVideoFrame, QVideoFrameFormat, QVideoSink
 from PySide6.QtQml import QmlElement
 
 import frame_flush
+import frame_pacing
 import main_thread_gc
 import stream_sync
 from frame_pacing import FramePacer, Presenter
@@ -678,7 +679,7 @@ class LowLatencyPlayer(QObject):
             due = self._pacer.due(media)
             if flush is not None:
                 due += stream_sync.SYNC.delay(flush.role, real, due)  # the other stream may need it to wait
-            if self._primary and due <= time.monotonic():
+            if self._primary and due <= frame_pacing.CLOCK():
                 PRIMARY_STATS.came_late()  # after its moment: shown at once (the network or decoding held it)
             presenter.push(due, (generation, qt_frame))
             return True

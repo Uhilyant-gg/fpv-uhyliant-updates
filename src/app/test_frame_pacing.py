@@ -3,7 +3,8 @@
 import threading
 import time
 
-from frame_pacing import MAX_BUFFER_S, MIN_BUFFER_S, FramePacer, Presenter
+import stream_sync
+from frame_pacing import CLOCK, MAX_BUFFER_S, MIN_BUFFER_S, FramePacer, Presenter
 
 
 def test_an_even_link_gets_the_smallest_buffer_and_frames_come_out_evenly():
@@ -38,13 +39,13 @@ def test_the_presenter_shows_each_frame_at_its_moment_and_only_the_newest_of_tho
     shown, done = [], threading.Event()
 
     def show(item):
-        shown.append((item, time.monotonic()))
+        shown.append((item, CLOCK()))
         if item == "last":
             done.set()
 
     presenter = Presenter(show)
     try:
-        start = time.monotonic()
+        start = CLOCK()
         presenter.push(start - 0.050, "old")
         presenter.push(start - 0.040, "newer")  # both overdue: only this one
         presenter.push(start + 0.040, "last")
@@ -108,3 +109,21 @@ def test_a_delay_that_steps_up_is_not_taken_for_another_clock():
     for (_, before), (_, due) in zip(played[85:140], played[86:141]):
         assert abs(due - before - 1 / 30) < 0.021  # only the buffer grows (10 → 30 ms); the smallest delay stays
     assert all(abs(due - now - MIN_BUFFER_S) < 1e-6 for now, due in played[160:])
+
+
+def test_the_pacing_reads_a_clock_much_finer_than_a_frame():
+    """time.monotonic moves in steps of 15.6 ms on Windows: frames that came evenly were paced unevenly (O7)."""
+    presenter = Presenter(lambda item: None)
+    try:
+        clocks = [FramePacer()._clock, presenter._clock, stream_sync.SYNC._clock, stream_sync.SYNC.sidecar._clock]
+    finally:
+        presenter.stop()
+    assert len(set(clocks)) == 1  # one chain of moments: they are compared with each other
+    clock, steps, end = clocks[0], [], time.perf_counter() + 0.2
+    last = clock()
+    while time.perf_counter() < end:
+        now = clock()
+        if now != last:
+            steps.append(now - last)
+            last = now
+    assert sorted(steps)[len(steps) // 2] < 0.001

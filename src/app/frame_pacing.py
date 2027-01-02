@@ -12,6 +12,9 @@ sends, so at 15 of 30 frames a second it runs at half speed (at 10 at a third). 
 up to a second ago, shown at once and unevenly (every flight at 15 frames, 2026-12-28…2027-01-01). Its rate is
 therefore measured from the same two seconds of arrivals.
 
+The moments are on CLOCK, time.perf_counter: time.monotonic moves in steps of 15.6 ms on Windows (Python 3.11), a whole
+frame at 60 a second, and the pacing itself then made an even stream uneven (O7).
+
 FramePacer is the clock arithmetic (no threads, tested on its own); Presenter is the thread that waits for each
 frame's moment and hands the frame on.
 """
@@ -24,6 +27,7 @@ from collections import deque
 
 import thread_start
 
+CLOCK = time.perf_counter  # every moment here, in stream_sync and in the player is on this clock
 MIN_BUFFER_S = 0.010
 MAX_BUFFER_S = 0.030
 WINDOW_S = 2.0  # how far back the arrival times are looked at
@@ -35,7 +39,7 @@ QUEUE_MAX = 4  # frames waiting for their moment, at most (more: the oldest go)
 class FramePacer:
     """When to show a frame: its stream time + the smallest network delay seen lately + the buffer."""
 
-    def __init__(self, clock=time.monotonic, min_s=MIN_BUFFER_S, max_s=MAX_BUFFER_S, window_s=WINDOW_S):
+    def __init__(self, clock=CLOCK, min_s=MIN_BUFFER_S, max_s=MAX_BUFFER_S, window_s=WINDOW_S):
         self._clock = clock
         self.min_s, self.max_s, self.window_s = min_s, max_s, window_s
         self._seen: deque = deque()  # (arrived, stream time)
@@ -46,7 +50,7 @@ class FramePacer:
         self.buffer_s = self.min_s
 
     def due(self, media_time, now=None) -> float:
-        """The monotonic moment to show the frame decoded ``now`` whose stream time is ``media_time`` (seconds);
+        """The moment (on CLOCK) to show the frame decoded ``now`` whose stream time is ``media_time`` (seconds);
         ``now`` when the frame has no stream time."""
         now = self._clock() if now is None else now
         if media_time is None:
@@ -96,7 +100,7 @@ class FramePacer:
 class Presenter:
     """A thread that calls ``show(item)`` at each item's moment; when several are due at once, only the newest."""
 
-    def __init__(self, show, clock=time.monotonic, sleep=time.sleep, name="video-pacer"):
+    def __init__(self, show, clock=CLOCK, sleep=time.sleep, name="video-pacer"):
         self._show, self._clock, self._sleep = show, clock, sleep
         self._queue: deque = deque()  # (due, item), in the order pushed
         self._wake = threading.Condition()
