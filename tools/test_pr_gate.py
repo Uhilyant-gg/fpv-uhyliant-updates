@@ -23,6 +23,8 @@ def change(path, old="a", new="b", line=1, before="x"):
     [
         "src/agent/uhagent.c",
         "src/app/camera_agent.py",
+        "src/app/camera_blackbox.py",
+        "src/app/who_flies.py",
         "src/app/controller_runtime.py",
         "src/app/fc_failsafe.py",
         "src/app/wireguard_hub.py",

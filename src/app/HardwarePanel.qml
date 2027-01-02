@@ -66,6 +66,8 @@ Item {
  // or the flight controller was seen and its data are gone.
  readonly property bool guardKnown: typeof cameraGuard !== "undefined" && cameraGuard !== null
  readonly property bool cameraRebooting: guardKnown && cameraGuard.rebooting === true
+ // Another station flies this drone: its camera is not restarted from here, and the line under the button says so.
+ readonly property string rebootHeld: agentKnown && typeof cameraAgent.restartWhy === "function" ? (cameraAgent.state, cameraAgent.report, cameraAgent.controlRole, cameraAgent.restartWhy(deviceId)) : ""
  readonly property bool mayBeInAir: fcLive ? telemetry.armed !== false : fcSeen
  // The station steers the drone through the camera: a reboot takes the control away as well.
  readonly property bool steering: agentKnown && cameraAgent.enabled === true
@@ -484,12 +486,20 @@ Item {
       WindowButton {
        objectName: "hardwareCameraReboot"
        visible: root.guardKnown && !check.setup
-       enabled: !root.cameraRebooting
+       enabled: !root.cameraRebooting && root.rebootHeld === ""
        danger: true
        text: "Перезапустити камеру"
-       hint: "Станція спитає ще раз і скаже, що зникне на цей час."
+       hint: root.guardKnown && cameraGuard.doubt && cameraGuard.reportFor === root.deviceId ? cameraGuard.doubt : "Станція спитає ще раз і скаже, що зникне на цей час."
        onClicked: rebootDialog.open()
       }
+     }
+     PlainText {
+      objectName: "hardwareRebootHeld"
+      visible: root.guardKnown && !check.setup && text !== ""
+      text: root.rebootHeld
+      color: theme.winWarnText
+      font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap
+      Layout.fillWidth: true
      }
     }
     Repeater {
@@ -622,6 +632,7 @@ Item {
     spacing: 8
     WindowButton {
      objectName: "hardwareRebootYes"
+     enabled: root.rebootHeld === ""
      danger: true
      text: root.mayBeInAir ? "Перезапустити в польоті" : "Перезапустити"
      onClicked: { rebootDialog.close(); cameraGuard.rebootConfirmed() }

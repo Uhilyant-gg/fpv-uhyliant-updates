@@ -428,6 +428,20 @@ def test_startup_wires_the_side_readers():
     assert "connections.listed_elsewhere = camera_agent.listed_elsewhere" in text
     home = "connections.leave_alone = fc_link.leave_alone = camera_prepare.leave_alone = camera_agent.leave_alone"
     assert home in text
+    assert "connections.flown_by_other = camera_prepare.flown_by_other = camera_agent.flown_by_other" in text
+    assert "connections.being_asked = camera_prepare.being_asked = camera_agent.being_asked" in text
+    assert "camera_agent.through_open_session = inspector.through_open" in text
+    assert "camera_agent.release_told = camera_prepare.release_told" in text
+    assert "camera_agent.flyer_told = camera_prepare.flyer_told" in text
+    assert "camera_prepare.flown_word = camera_agent.flown_word" in text
+    assert "camera_prepare.ask_who_flies = camera_agent.ask_who_flies" in text
+    assert "camera_reflash.flown_by_other = camera_agent.flown_by_other" in text
+    assert "camera_guard.flown_by_other = camera_agent.flown_by_other" in text
+    assert "camera_guard.restart_held = camera_agent.restart_held" in text
+    assert "camera_guard.answers_here = camera_agent.answers_here" in text
+    unsure = "camera_reflash.flown_unsure = camera_guard.flown_unsure = camera_prepare.flown_unsure = "
+    assert unsure + "camera_agent.flown_unsure" in text
+    assert "camera_reflash.note_flown = camera_guard.note_flown = camera_agent.note_flown" in text
     assert "camera_guard.pilot_notes = camera_agent.pilot_notes" in text
     assert "starlink_dish.flown_elsewhere = camera_features.flown_elsewhere = camera_agent.flown_elsewhere" in text
     assert "starlink_dish.flyer_unknown = camera_features.flyer_unknown = camera_agent.flyer_unknown" in text

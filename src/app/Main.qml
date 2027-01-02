@@ -334,11 +334,14 @@ ApplicationWindow {
             startSelected();
     }
     // «▶ Політ» on the home screen and «Підключитися знову» in «Підсумок польоту»: the same start, the same rules.
+    // An outdated camera another station flew some minutes ago: it is asked first, onFlyNow comes with the answer.
     function startFlight(deviceId) {
         // The second click of a double click: the home page is still drawn for a moment (pageStack), the flight is open.
         if (connected)
             return;
         if (groupServer.flights[deviceId] || updater.updateRequired || !homePanel.canFly(deviceId))
+            return;
+        if (typeof cameraPrepare !== "undefined" && cameraPrepare && cameraPrepare.askFirst(deviceId))
             return;
         setupScreen.stop();
         w.connectDevice(deviceId);
@@ -555,6 +558,14 @@ ApplicationWindow {
         function onResumeFlight(id) {
             if (!w.connected && !w.setupMode)
                 w.connectDevice(id);
+        }
+    }
+    Connections {
+        target: typeof cameraPrepare !== "undefined" ? cameraPrepare : null
+        ignoreUnknownSignals: true
+        function onFlyNow(id) {
+            if (!w.setupMode)
+                w.startFlight(id);
         }
     }
     Connections {

@@ -11,6 +11,7 @@ import camera_prepare
 import camera_reflash
 import camera_touch
 import main
+import who_flies
 import wireguard_hub
 from camera_touch import CameraTouch
 from test_agent_guard_shell import ID_A, ID_B, Cam, cam  # noqa: F401 - the fixture
@@ -211,6 +212,46 @@ def test_a_camera_somebody_flies_is_never_flashed(tmp_path, monkeypatch, what):
     getattr(reflash, what)("c1", **({"ground": True} if what == "start" else {}))
     state = reflash.stateFor("c1")
     assert state["state"] == "failed" and state["text"] == camera_reflash.TEXT["flying"] and order == []
+
+
+@pytest.mark.parametrize("what", ["start", "restoreStock"])
+@pytest.mark.parametrize("armed", (None, False))
+def test_a_camera_flown_by_a_station_outside_the_group_is_never_flashed(tmp_path, monkeypatch, what, armed):
+    """Fourth review of PR 1089, 2: nobody flashes a drone in the air, its arm state known or not."""
+    reflash, order = reflash_of(tmp_path, monkeypatch, armed=lambda: armed)
+    reflash.flown_by_other = lambda d: d == "c1"
+    getattr(reflash, what)("c1", **({"ground": True} if what == "start" else {}))
+    state = reflash.stateFor("c1")
+    assert state["state"] == "failed" and state["text"] == camera_reflash.TEXT["flying"] and order == []
+
+
+@pytest.mark.parametrize("how", ("the word", "the agent's note"))
+@pytest.mark.parametrize("since", (1, 2))
+def test_a_flight_that_began_while_the_firmware_was_on_its_way(tmp_path, monkeypatch, how, since):
+    reflash, order = reflash_of(tmp_path, monkeypatch)
+    plain, asked = reflash._shell, [0]
+
+    def shell(*a):
+        session = plain(*a)
+        run = session.run
+
+        def answer(command):
+            if command.startswith("uh_touch="):
+                asked[0] += 1
+            if command == who_flies.COMMAND and how != "the word" and asked[0] >= since:
+                return 0, f"w_now=500\nw_ours=1\nw_armed=u\nw_at=499\nw_fly=1\nw_pilot={ID_B}\n"
+            return run(command)
+
+        session.run = answer
+        return session
+
+    reflash._shell = shell
+    if how == "the word":
+        reflash.flown_by_other = lambda d: asked[0] >= since
+    reflash.start("c1", ground=True)
+    state = reflash.stateFor("c1")
+    assert state["state"] == "failed" and state["text"] == camera_reflash.TEXT["flying"]
+    assert "sysupgrade" not in order
 
 
 @pytest.mark.parametrize("since", [1, 2])

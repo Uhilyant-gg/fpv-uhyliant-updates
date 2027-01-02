@@ -78,8 +78,10 @@ Connections = make('Connections', {'presence': 'QVariantMap', 'statuses': 'QVari
                     'recheckKind': ((str, str), None, lambda self, d, k: pref_calls.append(('recheck', k))),
                     'refresh': ((), None, lambda self: None)})
 watched = []
+HELD = ['']
 Agent = make('Agent', {'report': 'QVariantMap'},
-             {'healthFor': ((str, bool, 'QVariantMap'), str,
+             {'restartWhy': ((str,), str, lambda self, d: HELD[0]),
+              'healthFor': ((str, bool, 'QVariantMap'), str,
                             lambda self, d, on, v: 'На зв’язку · чип 47 °C · процесор 12 % · працює 2 год 5 хв · 3,9 Мбіт/с · 60 к/с'),
               'numbersFor': ((str, 'QVariantMap'), 'QVariantMap',
                              lambda self, d, v: ({'tempC': None, 'cpu': None, 'uptimeText': '', 'heatLevel': 0, 'fps': 60, 'reason': 'агент камери не відповідає', 'silent': True, 'canRestart': True} if SILENT else {'tempC': 47.0, 'cpu': 12, 'uptimeText': '2 год 5 хв', 'heatLevel': 1, 'fps': 60, 'reason': '', 'silent': False, 'canRestart': False})),
@@ -248,6 +250,16 @@ for gone in ('cameraFirmware', 'cameraCheck', 'cameraPrepareAgain', 'fcUartAudit
     assert not dialog.findChildren(QObject, gone), gone
 assert not any(t in ('Зберегти', 'Перевірити камеру', 'Задати порт вручну…') for t in texts), texts
 assert visible('cameraArchive') and visible('cameraReboot') and visible('cameraNameField')
+assert not visible('cameraRebootHeld') and item('cameraReboot').property('enabled')
+item('cameraReboot').clicked.emit(); app.processEvents()
+assert visible('cameraRebootRow') and item('cameraRebootYes').property('enabled')
+HELD[0] = 'Дроном керує інша станція'; objs['cameraAgent']._v['report'] = {'x': 1}; objs['cameraAgent'].changed.emit(); app.processEvents()
+assert visible('cameraRebootHeld') and item('cameraRebootHeld').property('text') == HELD[0]
+assert not item('cameraReboot').property('enabled')
+assert not item('cameraRebootYes').property('enabled'), 'another one took off while it asked'
+dialog.setProperty('confirmReboot', False)
+HELD[0] = ''; objs['cameraAgent']._v['report'] = {}; objs['cameraAgent'].changed.emit(); app.processEvents()
+assert not visible('cameraRebootHeld') and item('cameraReboot').property('enabled')
 assert item('cameraArchive').property('text') == 'Прибрати пристрій' and item('cameraArchive').property('danger')
 assert not item('cameraNameField').property('activeFocus'), 'no focus in the name field on open (owner 2026-12-20)'
 assert item('cameraSettingsHeader').property('subtitle') == '', 'the name is not repeated in the title'

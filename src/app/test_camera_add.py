@@ -69,6 +69,8 @@ class Reflash(QObject):
         self.job, self.started, self.keep, self.no_backup = {}, [], False, False
 
     def start(self, did, keep=False, no_backup=False, *, ground):
+        if self.busy(did):
+            return
         self.started.append(did)
         self.keep, self.no_backup = keep, no_backup
         self.job = {"state": "working", "text": "Передаю прошивку на камеру…"}
@@ -79,6 +81,16 @@ class Reflash(QObject):
 
     def busy(self, did):
         return self.job.get("state") == "working"
+
+    def waiting(self, did):
+        return self.job.get("text") == camera_add.camera_reflash.TEXT["who-flies"]
+
+    def give_up(self, did):
+        self.given_up = did
+        return True
+
+    def ending(self, did):
+        return self.busy(did) and getattr(self, "given_up", "") == did
 
     def finish(self, **job):
         self.job = job
@@ -831,6 +843,103 @@ def test_an_own_camera_taken_out_of_the_group_can_be_flashed_over_the_network(co
     add.start("c1")
     prepare.say("c1", "needs-flash")
     assert add.phase == "confirm" and add.text.startswith("Ця камера вже була у вашому акаунті.")
+
+
+@pytest.mark.parametrize("when", ("update", "confirm", "retry"))
+def test_a_camera_another_station_flies_is_not_updated(when):
+    """Fourth review of PR 1089, 2: also when nobody can say whether its drone is armed."""
+    add, devices, prepare, reflash, now = make_update(armed=False)
+    flown, asked = [when == "update"], []
+    prepare.flown_by_other = lambda d: d == "c1" and flown[0]
+    prepare.ask_who_flies = asked.append
+    add.update("c1")
+    if when != "update":
+        assert add.phase == "confirm"
+        if when == "retry":
+            add.confirm()
+            reflash.finish(state="failed", text="Немає зв’язку")
+            reflash.started.clear()
+            assert add.action == "retry"
+        flown[0] = True
+        add.confirm() if when == "confirm" else add.act()
+    assert reflash.started == [] and add.phase == "failed" and add.text == camera_add.FLOWN
+    assert add.action == "close" and "летять" in add.text and asked == ["c1"]
+    add.close()
+    flown[0] = False
+    add.update("c1")
+    add.confirm()
+    assert reflash.started == ["c1"], "after the landing as ever"
+
+
+def test_a_camera_that_has_just_started_is_not_refused_and_the_wait_is_told():
+    """CI of PR 1089: nobody is named yet; the flash itself waits for the word, and this window says so."""
+    add, _devices, prepare, reflash, _now = make_update(armed=False)
+    prepare.flown_by_other = prepare.flown_unsure = lambda d: d == "c1"
+    add.update("c1")
+    add.confirm()
+    assert reflash.started == ["c1"] and add.phase == "flash"
+    asking = camera_add.camera_reflash.TEXT["who-flies"]
+    assert asking not in [x["sub"] for x in add.steps]
+    reflash.finish(state="working", step="send", text=asking)
+    assert asking in [x["sub"] for x in add.steps]
+    assert add.closeNote == camera_add.CLOSE_WAIT
+    add.close()
+    assert reflash.given_up == "c1" and add.phase == "" and not add.shown and not add.updating
+    add.update("c1")  # ... and it can be pressed again
+    assert add.phase == "confirm"
+
+
+def test_update_pressed_while_the_closed_one_still_ends_says_to_press_again():
+    """Review of c9a8b11a, 3, and of 7fd42c19: it starts nothing, by itself neither, and the old end is not its failure."""
+    add, _devices, _prepare, reflash, _now = make_update()
+    add.update("c1")
+    add.confirm()
+    reflash.finish(state="working", step="send", text=camera_add.camera_reflash.TEXT["who-flies"])
+    add.close()
+    add.update("c1")
+    assert add.text.startswith(camera_add.UPDATE_TEXT)
+    add.confirm()
+    assert reflash.started == ["c1"] and add.phase == "confirm" and add.closeNote == ""
+    assert add.text.startswith(camera_add.STILL_ENDS) and "натисніть ще раз" in add.text
+    assert camera_add.UPDATE_TEXT in add.text, "what must be done before it is still said"
+    reflash.finish(state="failed", text=camera_add.camera_reflash.TEXT["closed"])
+    assert reflash.started == ["c1"] and add.phase == "confirm", "no flash without a press"
+    add.confirm()
+    assert reflash.started == ["c1", "c1"] and add.phase == "flash"
+    assert add.closeNote == camera_add.CLOSE_NOTE[True]
+
+
+@pytest.mark.parametrize("job", ("the standard firmware", "an update with its window hidden"))
+def test_update_pressed_while_a_flash_really_runs_follows_it(job):
+    """Review of 7fd42c19: it said «Ще нічого не прошивається», and a second flash began by itself after the first."""
+    add, devices, prepare, reflash, _now = make_update()
+    mine = ["c1"] if job.startswith("an update") else []
+    if mine:
+        add.update("c1")
+        add.confirm()
+        add.close()
+        devices.items.append({**devices.items[0], "id": "c2", "host": "192.168.1.11"})
+        add.update("c2")
+        assert add.phase == "confirm"
+        add.close()
+    else:
+        reflash.finish(state="working", step="send", text="Завантажую стандартну прошивку OpenIPC…", stock=True)
+    add.update("c1")
+    add.confirm()
+    assert reflash.started == mine and add.phase == "flash" and add.closeNote == camera_add.CLOSE_NOTE[True]
+    add.close()
+    assert not hasattr(reflash, "given_up") and add.phase == "flash" and add.updating, "the job is not forgotten"
+    reflash.finish(state="done", text="")
+    assert reflash.started == mine and add.phase == "reboot" and prepare.driven == ["c1"]
+
+
+def test_closing_the_window_of_a_flash_that_runs_stops_nothing():
+    add, _devices, _prepare, reflash, _now = make_update()
+    add.update("c1")
+    add.confirm()
+    assert add.closeNote == camera_add.CLOSE_NOTE[True]
+    add.close()
+    assert not hasattr(reflash, "given_up") and add.phase == "flash" and add.updating
 
 
 @pytest.mark.parametrize("sensor, known", [("", False), ("auto", False), ("imx335", True), ("IMX335_mipi", True)])
