@@ -99,7 +99,8 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('devicesModel.homeItems.filter', self.home)
         self.assertIn('devicesModel.items.length', self.home)
         self.assertIn('item.onboardingState!=="ready"', self.main)
-        self.assertIn('devicesModel.streams.length', self.home)
+        self.assertIn('streams = devicesModel.streams', self.home)  # read once: each element read it whole
+        self.assertIn('streams.some(', self.home)
         self.assertIn('enabled === true', self.home)
         self.assertIn('root.requestFlight(cameraCell.cameraId)', self.home)
         self.assertIn('connectDevice(deviceId)', self.home)  # «Політ» starts the flight directly, no window

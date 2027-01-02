@@ -1,3 +1,4 @@
+import random
 import socket
 import struct
 import threading
@@ -259,6 +260,32 @@ def test_smoother_releases_on_the_cameras_clock_within_the_cap():
     assert abs(first - 10.02) < 1e-6
     assert abs(second - (10.02 + 1 / 30)) < 1e-6, "an evenly spaced release"
     assert abs(third - (10.0 + 2 / 30 - 0.005 + 0.02)) < 1e-6, "an early one moves the schedule to the quickest"
+
+
+@pytest.mark.parametrize(
+    "fps, step", [(30, 1500), (15, 3000), (10, 3000), (25, 3000), (30, 3000), (15, 6000), (60, 1500)]
+)
+def test_the_picture_is_smoothed_on_a_camera_clock_of_any_rate(fps, step):
+    """Firmware before 99 steps its RTP time by the sensor's frame, not by the sent one; firmware 99 tells true time."""
+    relay = RtpRelay(free_udp_port(), free_udp_port())
+    came, given, last, chance = [], [], 0.0, random.Random(7)
+    for n in range(fps * 20):
+        at = 10 + n / fps + chance.random() * 0.012  # the link brings every frame up to 12 ms late
+        relay._clock = lambda at=at: at
+        packet = struct.pack("!BBHII", 0x80, 97, n & 0xFFFF, (n * step) & 0xFFFFFFFF, 7) + bytes(50)
+        relay._stats.feed(packet, at)
+        if n and n % fps == 0:
+            relay.window()
+        last = max(last, relay._smoother.release_at(at, (n * step) & 0xFFFFFFFF, 7))
+        came.append(at)
+        given.append(last)
+
+    def uneven(times):
+        gaps = [b - a - 1 / fps for a, b in zip(times, times[1:])][fps * 5 :]
+        return sum(abs(x) for x in gaps) / len(gaps) * 1000
+
+    assert uneven(given) < uneven(came) / 2, (uneven(came), uneven(given))
+    assert max(b - a for a, b in zip(came, given)) < 0.0401, "never held longer than the cap"
 
 
 def test_a_late_first_packet_adds_no_hidden_delay():

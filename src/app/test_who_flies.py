@@ -1288,6 +1288,7 @@ ROWS = {  # what is known: (flash, restart from the ⚙, confirmed restart); «l
     "flown here, and the question fails": ("no", "no", "go"),
     "flown here, the station has restarted": ("go", "go", "go"),
     "flown here, the station has restarted, the question fails once": ("no", "no", "go"),
+    "flown here, restarted, was steering, not answered yet": ("go", "go", "go"),
     "an old session, nobody has answered, the question fails": ("no", "late", "late"),
     "a fresh start": ("wait", "wait", "wait"),
     "a fresh start, its own agent is read": ("wait", "wait", "wait"),
@@ -1368,11 +1369,11 @@ def known(bench, monkeypatch, row, opened):
             cam.pilot_talks = False
             agent.slots[agent.pilot]["heard"] = bench.now - 25
             steering = dict(kept, steering="restarted" in row)
-            if "restarted" in row:
+            if "has restarted" in row:
                 c = bench.start(secrets, active="cam" * opened, kept=steering, done={("cam", j) for j in JOBS})
                 c._ask_status()
                 c._read_answers()
-                assert c._status, "its agent answers it again; the session nobody has answered is the next row"
+                assert c._status, "its agent answers it again; the session nobody has answered: «not answered yet»"
             else:
                 with monkeypatch.context() as link:
                     link.setattr(ca.CameraAgent, "_read_answers", lambda _self: None)

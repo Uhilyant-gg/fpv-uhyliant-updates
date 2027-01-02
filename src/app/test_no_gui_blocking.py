@@ -293,7 +293,7 @@ def test_the_station_quit_runs_every_step_even_after_a_failure():
         "wireguard_hub",
     ], "the recording and the ports first"
     assert set(names) <= set(done), "every step runs"
-    assert failed == ["controls", "pc power"]
+    assert failed == ["controls", "pc power", "camera agent"]
 
 
 def test_camera_agent_stop_at_quit_waits_a_bounded_time(tmp_path, monkeypatch):

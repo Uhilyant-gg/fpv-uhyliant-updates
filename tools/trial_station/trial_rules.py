@@ -8,6 +8,9 @@ A flight is opened and left by «cameraFly» and «flightBarLeave» (owner 2026-
 more than the name: no radio on this station, the flight controller says «motors off», the button is not an update's.
 Offering, accepting and taking over the controls stay refused: the last two send sticks to the drone at once.
 
+The video preset of camera 1 is chosen in the flight bar's list (the check of «Авто» on the bench, 2027-01-02): «Авто 1»,
+«Авто 2», the presets 6 and 9, and the one that was set before, to put it back. trial_driver.py adds its conditions.
+
 A new name goes in only after reading its handler in the QML: it may open, close, fold, scroll or switch a view, and
 nothing else. One name does a little more, as a person's click does: «cameraSettings» also has this station's agent start
 on that camera and tell its state (no controls), and it goes on after the window is closed. ``test_trial_rules.py`` holds the same list a second time, against every objectName of the station.
@@ -20,6 +23,7 @@ import re
 HOME, FLIGHT, SETUP = "home", "flight", "setup"  # SETUP: the flight screen without a drone («Налаштування екрана»)
 
 FLY, LEAVE = "cameraFly", "flightBarLeave"  # each with its own conditions in trial_driver.py
+STREAM, PRESET_MENU = "flightBarStream1", "flightBarPresetMenu"  # camera 1's row and the list it opens; so have these
 
 _FLIGHT = (
     "flightBarHardware",
@@ -60,7 +64,8 @@ PRESS: dict[str, tuple[str, ...]] = {
         "cameraSettings",
         FLY,
     ),
-    FLIGHT: (*_FLIGHT, LEAVE),
+    FLIGHT: (*_FLIGHT, LEAVE, STREAM),
+    PRESET_MENU: ("flightBarPresetAuto", "flightBarPresetAuto2", "flightBarPreset6", "flightBarPreset9"),
     SETUP: (*_FLIGHT, LEAVE, "setupOsd", "osdMoveUndo"),
     "firstRunWizard": ("wizardLater",),
     "accountsPopup": (),
@@ -148,6 +153,7 @@ ESCAPE = (
     "flightSummaryPopup",
     "quitConfirm",
     "leaveFlightConfirm",
+    PRESET_MENU,
 )
 
 
@@ -158,3 +164,8 @@ def may_press(where: str, name: str) -> bool:
         name.startswith(rule[:-1]) and name != rule[:-1] if rule.endswith("*") else name == rule
         for rule in PRESS.get(where, ())
     )
+
+
+def is_preset(name: str) -> bool:
+    """A line of the list that chooses a preset: «Авто 1», «Авто 2» or a key 3…9, 0 (not its header or settings)."""
+    return re.fullmatch(r"flightBarPreset(Auto2?|[03-9])", name) is not None

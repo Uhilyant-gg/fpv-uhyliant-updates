@@ -19,7 +19,9 @@ SOURCE = "\n".join(QML.values())
 # that is a beginning ("hubTab-" + key) is tried with something behind it.
 WORDS = set(re.findall(r"""["']([A-Za-z][\w.:-]{1,79})["']""", SOURCE))
 MENU = {"menu-" + action for action in re.findall(r'action: "(\w+)", section', SOURCE)}
-NAMES = WORDS | MENU | {word + "x" for word in WORDS}
+# Names with a number behind them, as FlightBar.qml makes them: the rows of the streams and the presets of their list.
+NUMBERED = {name + str(n) for name in re.findall(r'objectName: "(flightBar\w+)" \+', SOURCE) for n in range(10)}
+NAMES = WORDS | MENU | NUMBERED | {word + "x" for word in WORDS}
 
 PRESSABLE = """
 mainMenuToggle menu-whatsnew menu-flights menu-station menu-instructions menu-hotkeys homeUpdateNotes homeAccounts
@@ -32,6 +34,7 @@ recordingClose instructionsGuide_x whatsNewClose hotkeysClose osdClose closeHard
 hardwareBroadcast hardwareRebootCancel closeConnection chainLink_x connectionMoreCharts connectionStreamCharts
 closeStarlink starlinkFactsToggle starlinkConfirmCancel closeStreamCharts streamSettingsClose closeVideoPresets
 flightSummaryClose quitCancel leaveFlightStay
+flightBarStream1 flightBarPresetAuto flightBarPresetAuto2 flightBarPreset6 flightBarPreset9
 """.split()
 
 # Never, in any window. «x*» = every name of the station that begins so; each line must find at least one.
@@ -44,7 +47,7 @@ controllerAssign_* assignSwap clearSwap controllerClear_* controllerFixConflict*
 agentHoldField controllerRecheck* takeOverButton confirmTakeOver acceptOffer handOverTo_* account* cloud* server*
 invite* transfer* developer* homePasswordsSave homeJoinApprove homeJoinDecline quitAccept windowQuit starlinkAction*
 starlinkConfirmGo broadcast* dvrToggle cameraUdpAllow connectionAllowUdp instructionsAllowUdp connection-* cameraLink*
-videoPreset* auto* flightLogDelete recordingDelete flightMapMarksClear* osdMoveDone osdMoveNewPreset leaveFlightLeave
+videoPreset* auto* flightBarPresetSettings flightBarPresetHeader flightBarPresetDetails* flightBarStreamPreset* flightLogDelete recordingDelete flightMapMarksClear* osdMoveDone osdMoveNewPreset leaveFlightLeave
 """.split()
 
 # A name with one of these words does something: refused, whatever window it is in. The exceptions only open or close.
@@ -79,7 +82,7 @@ def test_exactly_these_controls_of_the_station_may_be_pressed():
 def test_every_name_on_the_list_is_in_the_station():
     for names in rules.PRESS.values():
         for name in names:
-            assert name.rstrip("*") in WORDS | MENU, f"{name}: no such control any more"
+            assert name.rstrip("*") in WORDS | MENU | NUMBERED, f"{name}: no such control any more"
 
 
 @pytest.mark.parametrize("rule", REFUSED)
@@ -100,6 +103,23 @@ def test_a_flight_is_opened_and_left_by_its_two_buttons_only():
     # The question «leave with motors that may run?» and the summary's «connect again» stay a person's.
     assert rules.PRESS["leaveFlightConfirm"] == ("leaveFlightStay",)
     assert rules.PRESS["flightSummaryPopup"] == ("flightSummaryClose",)
+
+
+def test_a_preset_is_chosen_in_the_list_of_the_flight_bar_only():
+    assert [w for w in rules.PRESS if rules.may_press(w, "flightBarStream1")] == [rules.FLIGHT]
+    for name in ("flightBarPresetAuto", "flightBarPresetAuto2", "flightBarPreset6", "flightBarPreset9"):
+        assert [w for w in rules.PRESS if rules.may_press(w, name)] == ["flightBarPresetMenu"], name
+    assert {name for name in NAMES if rules.is_preset(name)} == {
+        "flightBarPresetAuto", "flightBarPresetAuto2", *(f"flightBarPreset{key}" for key in "34567890")
+    }  # fmt: skip
+    for near in (
+        "flightbarpreset6",
+        "flightBarPreset６",
+        "flightBarPreset6\n",
+        "flightBarPreset66",
+        " flightBarPreset6",
+    ):
+        assert not rules.is_preset(near) and not rules.may_press("flightBarPresetMenu", near), near
 
 
 def test_the_place_counts_and_not_only_the_name():
@@ -132,7 +152,13 @@ def test_close_names_only_windows_of_the_station():
 
 
 def test_escape_closes_only_what_close_may_and_the_questions():
-    questions = {"hardwareRebootDialog", "starlinkConfirm", "streamSettingsPopup", "flightSummaryPopup"}
+    questions = {
+        "hardwareRebootDialog",
+        "starlinkConfirm",
+        "streamSettingsPopup",
+        "flightSummaryPopup",
+        "flightBarPresetMenu",
+    }
     assert set(rules.ESCAPE) == set(rules.CLOSE) | questions | {"quitConfirm", "leaveFlightConfirm"}
     assert not {"offerPopup", "flashPopup", "cameraAddPopup", "updatePopup", "firstRunWizard", ""} & set(rules.ESCAPE)
     for name in rules.ESCAPE:

@@ -219,6 +219,9 @@ def _stays(folder: Path) -> bool:
         return True
 
 
+HELD_S = 0.5  # the list of flights is read at the same moment: each of its files is open for an instant
+
+
 def _remove(folder: Path) -> bool:
     """All of it or nothing: Windows does not rename a folder with an open file, while a deletion takes what it can."""
     going = folder.with_name(GOING + folder.name)
@@ -284,8 +287,11 @@ def _tidy(root, newest, running, cap, went):
             there = {f for f, _ in order}
             if sum(sizes[f] for f in there - passed) <= cap:
                 break
-            if folder in there and folder != newest and folder != running() and not _stays(folder):
-                _remove(folder)
+            if folder in there and folder != newest:
+                until = time.monotonic() + HELD_S
+                # Asked anew before every try: somebody may lock the flight meanwhile.
+                while folder != running() and not _stays(folder) and not _remove(folder) and time.monotonic() < until:
+                    time.sleep(0.02)
             # One that stays or is held open counts as gone: over the limit for a while, no other flight pays for it.
             passed.add(folder)
         order = _here(root, order)

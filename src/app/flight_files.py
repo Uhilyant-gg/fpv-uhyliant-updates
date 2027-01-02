@@ -267,6 +267,17 @@ def spare_list(spare) -> list[Path]:
     return [Path(one) for one in (spare if isinstance(spare, (list, tuple)) else [spare]) if one]
 
 
+REMOVE_TRIES = 40
+_clearing: set = set()  # an Event for each folder that is being deleted or cleared now
+
+
+def settle(timeout: float = 0.2) -> None:
+    """The station quits: what is being deleted gets a moment to end; a disk that does not answer holds nothing."""
+    until = time.monotonic() + timeout
+    for done in tuple(_clearing):
+        done.wait(max(0.0, until - time.monotonic()))
+
+
 class FlightFiles:
     """``add()`` from the screen's thread; everything that touches the disk is in _Place."""
 
@@ -361,7 +372,12 @@ class FlightFiles:
 
         def work():
             for place in places:
-                shutil.rmtree(place.folder, ignore_errors=True)
+                # The list of flights is read at the same moment: Windows does not delete a file somebody holds open.
+                for _ in range(REMOVE_TRIES):
+                    shutil.rmtree(place.folder, ignore_errors=True)
+                    if not place.folder.exists():
+                        break
+                    time.sleep(0.05)
 
         self._when_ended(places, work)
 
@@ -388,23 +404,26 @@ class FlightFiles:
 
     @staticmethod
     def _when_ended(places, work):
-        """In a thread of its own as soon as their disks let them go: the screen only gives it a moment."""
+        """In a thread of its own as soon as their disks let them go; the screen does not wait for it (settle)."""
         done = threading.Event()
 
         def later():
             for place in places:
                 place.gone.wait()
-            work()
-            done.set()
+            try:
+                work()
+            finally:
+                done.set()
+                _clearing.discard(done)
 
+        _clearing.add(done)
         try:
             threading.Thread(target=later, name="flight-files-remove", daemon=True).start()
         except thread_start.NO_THREAD as error:
             job_faults.note("flight-files", error)
+            _clearing.discard(done)
             if all(place._own and place.gone.is_set() for place in places):
                 work()
-        else:
-            done.wait(0.2)
 
     def _clear(self, places, whole):
         """The flight is whole elsewhere: these copies go; the flight recorder's file there stays."""

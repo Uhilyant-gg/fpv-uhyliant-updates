@@ -650,7 +650,7 @@ class RouteAwareDevices(LegacyDevices):
             return False
         self._remember_host(host, False)
         self._load()
-        self.changed.emit()
+        self._tell()
         self.deviceUpdated.emit()
         return True
 

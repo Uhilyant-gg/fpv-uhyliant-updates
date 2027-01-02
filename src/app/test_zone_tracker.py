@@ -205,16 +205,30 @@ def test_a_new_click_aims_anew():
 
 
 def test_fast_enough_for_every_frame():
+    """Counted in transforms of the tracker's own kind made between its frames: a slow or busy machine slows both. Measured:
+    5-8 of them, alone and with 10 processes at once; 11 when it is made 2.5 times slower. Alone on the owner's PC: 3 ms."""
     ground = _ground()
-    tracker = zt.ZoneTracker()
-    tracker.aim(0.5, 0.5)
     frames = [_view(ground, 600 + 3 * i, 600) for i in range(60)]
-    tracker.update(frames[0])
-    t0 = time.perf_counter()
-    for f in frames[1:]:
-        tracker.update(f)
-    per_frame = (time.perf_counter() - t0) / (len(frames) - 1)
-    assert per_frame < 0.004, per_frame  # a few milliseconds even on a slow CI machine
+    patch = np.random.default_rng(1).random((128, 128), dtype=np.float32)
+
+    def cost():
+        tracker = zt.ZoneTracker()
+        tracker.aim(0.5, 0.5)
+        tracker.update(frames[0])
+        took, yard = [], []
+        for f in frames[1:]:
+            t0 = time.perf_counter()
+            tracker.update(f)
+            t1 = time.perf_counter()
+            np.fft.irfft2(np.fft.rfft2(patch) * np.conj(np.fft.rfft2(patch)))
+            took.append(t1 - t0)
+            yard.append(time.perf_counter() - t1)
+        return sorted(took)[len(took) // 2] / sorted(yard)[len(yard) // 2]
+
+    costs = []
+    while len(costs) < 3 and (not costs or costs[-1] >= 10):  # a neighbour that starts in the middle spoils one try
+        costs.append(cost())
+    assert costs[-1] < 10, costs
 
 
 def test_gray_of_a_decoded_frame():

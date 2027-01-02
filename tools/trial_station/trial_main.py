@@ -51,7 +51,7 @@ def with_test_mode(schedule_start):
             from trial_driver import Driver
             from trial_server import Server
 
-            server = Server(Driver(root, rt), station.DATA, app)
+            server = Server(Driver(root, rt, station.DATA), station.DATA, app)
             if server.start():
                 app.aboutToQuit.connect(server.stop)
         except Exception:  # noqa: BLE001 - the station goes on without the test mode

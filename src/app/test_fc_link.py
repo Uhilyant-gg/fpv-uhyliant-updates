@@ -1204,6 +1204,33 @@ def test_ardupilots_parameters_are_read_through_the_agent(tmp_path):
     rt.setActive(False)
 
 
+def test_the_knobs_are_read_last_and_never_hold_the_list_up(tmp_path):
+    """Three more parameters (TUNE, TUNE_CHAN, ICE_START_CHAN): every other one is asked for at the moment it was, the whole
+    list takes as many questions, and a controller that answers none of them gets no more than it did."""
+    from fc_switches import KNOB_PARAMS, MAV_PARAM_NAMES
+
+    names = [MAV_PARAM_NAMES[i] for i in fl.PARAM_ORDER]
+    assert names[-3:] == list(KNOB_PARAMS)
+    others = [i for i in range(44)]  # the list of 2.1.53, in its order
+    first = lambda i: (  # noqa: E731
+        0 if MAV_PARAM_NAMES[i].endswith("_OPTION") else 2 if MAV_PARAM_NAMES[i].endswith("_REVERSED") else 1
+    )
+    assert list(fl.PARAM_ORDER[:44]) == sorted(others, key=first)
+    assert -(-44 // fl.PARAM_BATCH) == -(-len(names) // fl.PARAM_BATCH) == 6
+
+    rt = fl.FcLinkRuntime(Devices(), Connections(), lambda host: None, tmp_path / "fc.json", run_async=False)
+    rt._mavlink = type("Mavlink", (), {"telemetry": {}, "configure": lambda *a, **k: None, "switches_known": False})()
+    agent = ParamAgent()
+    rt.use_agent(agent)
+    set_found(rt, "/dev/ttyS2", 115200, "MAVLink")
+    rt.setActive(True)
+    rt._params.stop()
+    for _ in range(18 + fl.PARAM_SWEEP_S):
+        rt._ask_params()
+    assert len(agent.params) == 18, "three times the list, then the same pause as before"
+    rt.setActive(False)
+
+
 def test_right_after_the_flight_screen_opens_the_data_are_expected_not_missing(tmp_path):
     """Bench 2.1.46: amber «польотник не видно» for 2–5 s at every «▶» with everything fine."""
     rt = fl.FcLinkRuntime(Devices(), Connections(), lambda h: None, tmp_path / "fc.json", run_async=False)

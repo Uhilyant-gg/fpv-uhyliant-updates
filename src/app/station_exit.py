@@ -185,6 +185,14 @@ class NewStation:
             except Exception:  # noqa: BLE001 - then nothing is known, as before
                 pass
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        if self._sign:
+            self._kernel.CloseHandle(self._sign)
+            self._sign = None
+
     def ended(self, pid, wait_s=UP_S, clock=time.monotonic):
         """The exit code of a new process that was gone before it came to the lock; None = it came there, or still loads
         after ``wait_s``, or nothing can be known. Costs the new station nothing: it loads meanwhile."""
@@ -226,7 +234,8 @@ def start_again(args, harness, start=None, sleep=time.sleep, say=tell, ended=Non
     if start is None:
         from PySide6.QtCore import QProcess
 
-        start, ended = QProcess.startDetached, ended or NewStation().ended
+        with NewStation() as new:
+            return start_again(args, harness, QProcess.startDetached, sleep, say, ended or new.ended)
     os.environ[RESTARTED_FROM] = str(os.getpid())
     for attempt in (1, 2):
         try:

@@ -19,6 +19,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtTest import QTest
 
+import flight_files
 import flight_log as fl
 
 class Clock:
@@ -107,6 +108,7 @@ assert popup.property("opened"), "a short clean flight shows its summary too"
 assert popup.property("level") == "ok"
 assert "коротший за 20 с" in find("flightSummaryNote").property("text")
 assert not find("flightSummaryOpen").property("visible") and not find("flightSummaryChart").property("visible")
+flight_files.settle(10)  # its folder goes in a thread
 assert len(list((tmp / "box").iterdir())) == 1, "a short look is still not kept in the journal"
 
 # 3. A double click on «Вийти»: the second click lands outside the window that just opened and must not close it.

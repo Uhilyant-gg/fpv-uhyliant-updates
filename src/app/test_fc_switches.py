@@ -149,6 +149,64 @@ def test_ardupilot_rudder_arming_and_its_stick():
     assert len(MAV_PARAM_NAMES) == len(set(MAV_PARAM_NAMES)) and all(len(n) <= 16 for n in MAV_PARAM_NAMES)
 
 
+OPTIONS = {f"RC{n}_OPTION": 0 for n in range(1, 17)}
+
+
+@pytest.mark.parametrize(
+    "params, channel, name, ground",
+    [
+        ({"TUNE": 4}, 5, "крутилка налаштування", False),  # Copter up to 4.5, tuning.cpp: always channel 6
+        ({"TUNE": 0}, None, "", False),
+        ({"TUNE": 4, "RC6_OPTION": 9}, 5, "функція 9", True),  # the channel has a function: tuning() returns
+        ({"TUNE_CHAN": 9}, 8, "крутилка налаштування", False),  # Plane, AP_Tuning
+        ({"TUNE_CHAN": 0, "ICE_START_CHAN": 0}, None, "", False),
+        ({"ICE_START_CHAN": 7}, 6, "запуск двигуна", True),  # Plane up to 4.5: with the motors off too
+        ({"TUNE_CHAN": 17}, None, "", False),
+        ({"TUNE_CHAN": -1}, None, "", False),
+    ],
+)
+def test_a_knob_without_an_option_is_named(params, channel, name, ground):
+    found = ardupilot_switches({"FLTMODE_CH": 8, **OPTIONS, **params})
+    found = [item for item in found if item["channel"] != 7]
+    assert [item["channel"] for item in found] == ([] if channel is None else [channel])
+    for item in found:
+        assert item["name"] == name and item["slide"] is True and item["block"] is True and item["kind"] == "mode"
+        assert item.get("ground", False) is ground
+
+
+def test_a_knob_shares_its_channel_with_a_function():
+    (item,) = ardupilot_switches({"FLTMODE_CH": 0, **OPTIONS, "RC7_OPTION": 153, "ICE_START_CHAN": 7})
+    assert item["name"] == "ARM, запуск двигуна" and item["kind"] == "arm" and item["knob"] == "too"
+    assert "modeToo" not in item and "slide" not in item, "its ARM is compared as without the knob"
+
+
+def test_a_channel_is_unnamed_only_while_its_parameter_was_not_read():
+    from fc_switches import ardupilot_unnamed
+
+    copter, plane = ({"FLTMODE_CH": 8, **OPTIONS, name: 1} for name in ("FS_THR_ENABLE", "THR_FAILSAFE"))
+    assert ardupilot_unnamed(copter) == [5]
+    assert ardupilot_unnamed({**copter, "TUNE": 0}) == ardupilot_unnamed({**copter, "TUNE": 4}) == []
+    some = [ch for ch in range(4, 16) if ch != 7]
+    assert ardupilot_unnamed(plane) == some
+    for one in ({"TUNE_CHAN": 0}, {"ICE_START_CHAN": 0}):
+        assert ardupilot_unnamed({**plane, **one}) == some, "the other one may still be on any channel"
+    assert ardupilot_unnamed({**plane, "TUNE_CHAN": 0, "ICE_START_CHAN": 0}) == []
+
+
+def test_what_the_controller_does_not_answer_changes_nothing():
+    """An older agent, another vehicle, a lost answer: no word about the knobs never makes the list less whole."""
+    from fc_switches import KNOB_PARAMS, ardupilot_switches_known, is_switch_param
+
+    assert all(is_switch_param(name) for name in KNOB_PARAMS)
+    assert not any(is_switch_param(name) for name in ("TUNE_PARAM", "TUNE_MIN", "TUNE_MAX", "ICE_ENABLE", "TUN"))
+    whole = {"FLTMODE_CH": 8, **OPTIONS}
+    assert ardupilot_switches_known(whole) and len(ardupilot_switches(whole)) == 1
+    assert not ardupilot_switches_known({"TUNE": 0, "TUNE_CHAN": 0, "ICE_START_CHAN": 0})
+    # Before RC6_OPTION came nobody knows whether the knob acts; the knobs alone are no list.
+    assert ardupilot_switches({"TUNE": 4}) is None and ardupilot_switches({"TUNE_CHAN": 9}) is None
+    assert ardupilot_switches({"TUNE": 4, "RC5_OPTION": 0}) == []
+
+
 def test_the_agents_parameter_list_is_the_stations():
     """uhagent.c MAV_PARAMS = fc_switches.MAV_PARAM_NAMES, same order (the ids are indexes)."""
     import re

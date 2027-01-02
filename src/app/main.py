@@ -6,10 +6,18 @@ if __name__ == '__main__' and sys.argv[1:] == ['--recorder-helper']:
     import recorder_helper
 
     recorder_helper.main()
-import closing_notice
-import json_store
-import station_exit
-from json_store import write_json_atomic
+try:
+    import closing_notice
+    import flight_files
+    import json_store
+    import station_exit
+    from app_paths import ACCOUNT_DATA, PERSONAL_DATA  # the active account's files; the station's own are in DATA
+    from json_store import write_json_atomic
+    from version import VERSION
+except BaseException:
+    if os.environ.get('UH_RESTARTED_FROM'):  # as fell_while_starting: no error window while the old station waits
+        os._exit(2)
+    raise
 
 PROCESS_STARTED_AT = time.monotonic()
 PORTS_WAIT_S = 4.0  # the router gives the station's ports back: waited for at the very end of the closing
@@ -22,11 +30,8 @@ RESTART_WHY = {
 # FFmpeg in Qt Multimedia opens only whitelisted protocols. Video pushed by the camera
 # ("Static IP") arrives as RTP over UDP described by a local SDP file.
 os.environ.setdefault('QT_FFMPEG_PROTOCOL_WHITELIST', 'file,crypto,data,rtsp,rtp,udp,tcp')
-from version import VERSION
 
 DATA = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'FPV-Uhyliant'
-# Files of the active account; the station's own files (DATA) stay where they were.
-from app_paths import ACCOUNT_DATA, PERSONAL_DATA  # noqa: E402
 
 
 def apply_restored_settings(server_dir, personal_dir, apply=None):
@@ -250,6 +255,7 @@ def make_shutdown(rt, log=None):
         for worker in parting:
             if worker is not None:
                 worker.join(camera_agent_wire.CLOSE_STOP_S)
+        rt.camera_agent.closing_over()
 
     def keep_awake_off():
         import keep_awake
@@ -304,6 +310,7 @@ def make_shutdown(rt, log=None):
         ('updater', lambda: rt.u.shutdown(3000)),
         ('ports given back', ports_given_back),
         ('settings copies', lambda: json_store.settle()),
+        ('short visits', lambda: flight_files.settle()),  # the folder of a look at the flight screen just left
     )
 
     def shutdown():
