@@ -10,6 +10,7 @@ from armed_changes import ArmedChanges
 from fc_switches import msp_arm_named, msp_switches, parse_mode_ranges
 from ground_height import GroundHeight
 from osd_displayport import MSP_DISPLAYPORT, MSP_OSD_CANVAS, DisplayPortScreen
+from voltage_check import VoltageCheck
 
 MSP_API_VERSION = 1
 MSP_FC_VARIANT = 2
@@ -215,6 +216,9 @@ class MspRuntime(QObject):
         self._answered = set()  # POLL_FIRST questions answered (or refused) since this stream started
         self._no_ranges = False  # the controller does not know MSP_MODE_RANGES: it will never name its switches
         self._poll_index = self._first_asked = 0
+        self._volts = VoltageCheck()
+        self._volts_command = None  # the question whose odd voltage is asked again, out of turn
+        self._volts_at = None  # … and before which turn that was done last: once a turn
         self._last_frame = None
         self._error = ''
         self._fc_variant = ''
@@ -244,6 +248,7 @@ class MspRuntime(QObject):
             self._answered = set()
             self._poll_index = self._first_asked = 0
             if not same_controller:
+                self._volts = VoltageCheck()
                 self.armed_changes.forget()
                 for field in ('armed', 'rcChannels'):  # the last drone's «disarmed» says nothing of this one
                     self._values.pop(field, None)
@@ -264,6 +269,10 @@ class MspRuntime(QObject):
             if missing and self._first_asked < POLL_FIRST_TRIES:
                 turn, self._first_asked = self._first_asked, self._first_asked + 1
                 return missing[(turn // 2) % len(missing)] if turn % 2 else MSP_STATUS
+            # Only straight after an MSP_STATUS (and then the usual question): «armed» stays as fresh as it was.
+            if self._volts_command and self._poll_index % 2 == 0 and self._volts_at != self._poll_index:
+                again, self._volts_command, self._volts_at = self._volts_command, None, self._poll_index
+                return again
             index, self._poll_index = self._poll_index, self._poll_index + 1
             return poll_command(index)
 
@@ -415,6 +424,16 @@ class MspRuntime(QObject):
         height = self._ground.over_take_off(height, armed)
         self._set({'altitude': height, 'relativeAltitude': height})
 
+    def _good_volts(self, volts, command) -> bool:
+        now = self._clock()
+        disarmed = (
+            self._values.get('armed') is False and now - self._updated.get('armed', -1e9) <= self.STALE_SECONDS
+        )
+        fresh = now - self._updated.get('batteryVoltage', -1e9) <= self.FIELD_STALE_SECONDS
+        good = self._volts.good(volts, disarmed, now, fresh)
+        self._volts_command = command if self._volts.ask_again else None
+        return good
+
     def _decode(self, command, payload):
         if command == MSP_DISPLAYPORT:
             self.displayport.handle(payload)
@@ -469,8 +488,9 @@ class MspRuntime(QObject):
             # The first byte holds only up to 25.5 V (a 12S pack showed 25,5 В); Betaflight 4+ adds the real
             # voltage in 0.01 V after the current.
             volts = struct.unpack_from('<H', payload, 7)[0] / 100 if len(payload) >= 9 else voltage / 10
-            self._set({'batteryVoltage': volts, 'current': current / 100, 'rssi': rssi, 'consumedMah': mah})
-            self._set({'rssiSource': 'MSP'})
+            self._set({'current': current / 100, 'rssi': rssi, 'rssiSource': 'MSP', 'consumedMah': mah})
+            if self._good_volts(volts, command):
+                self._set({'batteryVoltage': volts})
         elif command == MSP_MODE_RANGES:
             self._mode_ranges, self._ranges_raw = parse_mode_ranges(payload), bytes(payload)
             self._no_ranges = False
@@ -491,10 +511,12 @@ class MspRuntime(QObject):
             cells, _capacity, volt_dv, drawn, _amps = struct.unpack_from('<BHBHH', payload)
             volts = struct.unpack_from('<H', payload, 9)[0] / 100 if len(payload) >= 11 else volt_dv / 10
             values = {'consumedMah': drawn}
-            if volts > 0:
-                values['batteryVoltage'] = volts
             if cells > 0 and volts > 0:
-                values.update({'cellCount': cells, 'cellVoltage': round(volts / cells, 2)})
+                values['cellCount'] = cells
+            if volts > 0 and self._good_volts(volts, command):
+                values['batteryVoltage'] = volts
+                if cells > 0:
+                    values['cellVoltage'] = round(volts / cells, 2)
             self._set(values)
         elif command == MSP_RAW_GPS and len(payload) >= 16:
             raw_fix, sats, lat, lon, alt, speed, course = struct.unpack_from('<BBiihHH', payload)
