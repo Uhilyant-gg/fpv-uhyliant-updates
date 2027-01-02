@@ -83,6 +83,11 @@ TEXT = {
     "failed": "Не вдалося підготувати камеру. Спробую ще раз за хвилину.",
     "no-video": "Камера не віддає відео. Спробую ще раз за хвилину.",
     "no-access": "Не вдалося увійти на камеру: пароль не заводський (її підготувала інша станція або її видалено з архіву). Знаєте її пароль — натисніть «Ввести пароль» під камерою на головному екрані; ні — перепрошийте її: «Пристрої» → «Прошити через адаптер».",
+    "no-key": "Windows не відкриває сховище паролів, де лежить ключ станції до камер. Спробую ще раз сама. Прошивати "
+    "камеру не треба.",
+    "key-lost": "Ключ станції до цієї камери зник зі сховища паролів Windows. Увійдіть в «Акаунт», у якому ця камера "
+    "була: ключ повернеться сам. Якщо акаунта не було, інакше цей ключ не повернути: лишається прошити камеру, «Пристрої» → "
+    "«Прошити через адаптер».",
     "archived-other": "На цій адресі відповідає камера з архіву. Перевірте, яка камера тут увімкнена.",
     "needs-flash": "Камеру треба прошити цією станцією",
     # A newer Uhiles than this station knows (firmware_pin.newer_for): our firmware, nothing to flash; {label} = «Uhiles vX».
@@ -94,12 +99,14 @@ TEXT = {
     "flown": "На цій камері зараз летять: підготую її після посадки.",
     "elsewhere": "Камера не відповідає на своїй адресі (там інший пристрій або нікого): шукаю її.",
 }
+KEY_TROUBLES = ("no-key", "key-lost")  # the camera is fine, the station has no key to it
 # The camera itself refused new settings (camera_pass.REFUSED): what the pilot reads in «Обладнання».
 REFUSAL = {
     "armed": "На цій камері зараз летять: нові налаштування запишу після посадки.",
     "busy": "Камера саме оновлює прошивку: нові налаштування запишу після цього.",
     "full": "На камері немає вільного місця: нові налаштування не записано, діють старі.",
     "key-stays": "Камера не змогла забрати старий ключ: список станцій не змінено, спробую ще раз.",
+    "other": "Цю камеру приєднав до хмари інший акаунт: його пропуск на камері станція не змінює.",
 }
 
 
@@ -241,6 +248,8 @@ class CameraPreparation(QObject):
         self._gone = {}  # device id -> when it was last seen going away
         self._run_async = run_async
         self._busy = ""
+        self._key_notes = {}  # device id -> KEY_TROUBLES: why the last login to it failed (written in a thread)
+        self._marked_by = {}  # device id -> whose mark it had before «Підготувати ще раз» took its note away
         self._states = {}  # device id -> "working" / "failed" / "no-access"
         self._next = {}  # device id -> not before (after a failure)
         self._finished.connect(self._done)
@@ -278,7 +287,8 @@ class CameraPreparation(QObject):
         """What «Підготовка камери» put on this camera (for «Обладнання»)."""
         item = next((x for x in self._devices.items if x.get("id") == device_id), {})
         prepared = dict((item.get("openipcIdentity") or {}).get("prepared") or {})
-        note = self._refusals.get(str(device_id or ""), "")
+        device_id = str(device_id or "")
+        note = TEXT.get(self._key_notes.get(device_id)) or self._refusals.get(device_id, "")
         return dict(prepared, note=note) if note else prepared
 
     @Slot(str, result="QVariantMap")
@@ -367,7 +377,7 @@ class CameraPreparation(QObject):
         if device_id == self._opening or not self.blockFor(device_id).get("ask"):
             return False
         press = self._pressed[device_id] = object()
-        QTimer.singleShot(int(who_flies.WAIT_S * 1000), lambda: self._end_press(device_id, press))
+        QTimer.singleShot(int(who_flies.WAIT_S * 1000), self, lambda: self._end_press(device_id, press))
         self.changed.emit()
         if not self.ask_who_flies(device_id):
             self._end_press(device_id)
@@ -433,7 +443,7 @@ class CameraPreparation(QObject):
         if device_id not in self._driven:
             self._next.pop(device_id, None)
         for wait in (PREPARED_WAIT_S, UNCHECKED_WAIT_S):  # «▶» is free again by itself
-            QTimer.singleShot(int(wait * 1000) + 100, self.changed.emit)
+            QTimer.singleShot(int(wait * 1000) + 100, self, self.changed.emit)
 
     def _settle(self, device_id):
         self._answered[device_id] = self._clock()
@@ -473,7 +483,8 @@ class CameraPreparation(QObject):
         """A prepared camera on the home screen that the station can look at again (its password, its version)."""
         if item.get("archived") or self.needs(item) or not _private(self._host(item)):
             return False
-        if not (self._passwords.has_own(item.get("id", "")) or self._marks is not None):
+        # The marks first: a password is read from Windows' store, 31 times at one «Почати політ» (up to 403 ms, 2026-12-25).
+        if self._marks is None and not self._passwords.has_own(item.get("id", "")):
             return False
         return item.get("onboardingState", "ready") == "ready" and bool(
             (item.get("openipcIdentity") or {}).get("prepared")
@@ -498,6 +509,7 @@ class CameraPreparation(QObject):
     def again(self, device_id):
         """«Підготувати ще раз»."""
         self._next.pop(device_id, None)
+        self._marked_by[device_id] = self._signer(device_id)
         self._devices.unprepare(device_id)
         self._soon()
 
@@ -711,6 +723,26 @@ class CameraPreparation(QObject):
             return list(key_logins(device_id))
         return list(self._passwords.logins(host))
 
+    def _signer(self, device_id) -> str:
+        """Whose mark this camera had when it was prepared here: "" unless this station's own."""
+        item = next((x for x in self._devices.items if x.get("id") == device_id), {})
+        flash = ((item.get("openipcIdentity") or {}).get("prepared") or {}).get("flash") or {}
+        return str(flash.get("by") or "") if flash.get("trust") == "own" else self._marked_by.get(device_id, "")
+
+    def _note_key(self, device_id, state) -> str:
+        """A login that ended in ``state``: is it the station that has no key to this camera (KEY_TROUBLES), or ""? An
+        emptied store makes new keys silently: then the key that signed this camera's mark is not the station's any more."""
+        trouble = ""
+        if state == "no-access":
+            unreadable = getattr(self._passwords, "key_unreadable", None)
+            if callable(unreadable) and unreadable():
+                trouble = "no-key"
+            elif self._signer(device_id) and callable(getattr(self._marks, "own_ids", None)):
+                known = self._marks.own_ids()
+                trouble = "key-lost" if known and self._signer(device_id) not in known else ""
+        self._key_notes[device_id] = trouble
+        return trouble
+
     def _decide(self, device_id, camera_id):
         item = next((x for x in self._devices.items if x.get("id") == device_id), {})
         prepared = bool((item.get("openipcIdentity") or {}).get("prepared"))
@@ -783,7 +815,7 @@ class CameraPreparation(QObject):
         self._soon()
 
     def _recheck(self, device_id, host):
-        state = "unreachable"
+        state, told = "unreachable", False
         try:
             state = self._passwords.own_state(device_id, host) if self._passwords.has_own(device_id) else "ok"
             if state == "stale" and self._touch.why(device_id):
@@ -802,6 +834,9 @@ class CameraPreparation(QObject):
                         "copies": self._look_at_copies(session, device_id),
                     },
                 )
+                noted = self._key_notes.get(device_id, "")
+                if answer.get("state") in ("done", "no-access") and self._note_key(device_id, answer["state"]) != noted:
+                    told = True
                 release, virtual = answer.get("release", ""), bool(self._is_virtual(host))
                 if answer.get("state") != "done":
                     state = "unreachable"  # its version was not read: not checked
@@ -814,6 +849,8 @@ class CameraPreparation(QObject):
             state = "unreachable"
         finally:
             self._rechecked.emit(device_id, state)
+            if told:
+                self.changed.emit()  # «Обладнання» says it
 
     def recheck_soon(self):
         """Every camera on the home screen is looked at again at the next check (any thread)."""
@@ -942,6 +979,11 @@ class CameraPreparation(QObject):
                 result["state"] = "offline"  # switched off: looked at again soon, no failure shown
                 if self._on_home(device_id):
                     result.update(self._where(item, host, None))  # or answering at a new address (its MAC there)
+                self._finished.emit(device_id, result)
+                return
+            trouble = self._note_key(device_id, first.get("state"))
+            if trouble:
+                result["state"] = trouble
                 self._finished.emit(device_id, result)
                 return
             self._reached.emit(device_id)

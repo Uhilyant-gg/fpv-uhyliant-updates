@@ -74,7 +74,7 @@ SETUP_FOREIGN_RETRY_S = 5.0
 SETUP_YOUNG_S = 60.0  # a camera up for less may still name its former pilot
 SETUP_LABELS = {
     "starting": "камера запускає відео",
-    "no-access": "потрібен пароль камери",
+    "no-access": "станція не може увійти на камеру",
     "unsafe": "ключ камери змінився",
     "failed": "камера не налаштувалась",
     "foreign": "камерою керує інша станція",

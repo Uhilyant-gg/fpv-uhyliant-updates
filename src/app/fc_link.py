@@ -594,7 +594,7 @@ def detect(session, ports=None, bauds=AUTO_BAUDS, wanted_protocol="", pause=time
 def parse_scan(text: str):
     """The camera's own scan (SCAN_COMMAND's output): None for an image without the scanner, else {status: found /
     none / failed / scanning, port, baud, protocol, variant, quick, found: [{port, baud, protocol, detail}], unknown:
-    [ports], hung: "port speed"}."""
+    [ports], hung: "port speed", waiting / waiting_rc: the saved controller's ports, silent at the scan}."""
     out = {"found": [], "unknown": []}
     scanner = False
     for line in (text or "").splitlines():
@@ -644,7 +644,27 @@ def scan_link(scan: dict) -> dict | None:
             if rc:
                 link["rc"] = rc
             return link
-    return None
+    return scan_waiting(scan) if not found else None
+
+
+def scan_waiting(scan: dict) -> dict | None:
+    """The saved flight controller that was silent at the camera's start (its power may come later): the camera keeps its
+    ports open at its speeds and names them («waiting=», «waiting_rc=»), so it is read there as soon as it speaks."""
+    words = str((scan or {}).get("waiting") or "").split()
+    if len(words) < 3 or words[2] not in PROTOCOLS:
+        return None
+    try:
+        port, baud = check_port(words[0]), int(words[1])
+        check_baud(baud)
+    except (TypeError, ValueError):
+        return None
+    variant = words[3] if len(words) > 3 and words[3] != "-" else ""
+    link = {"port": port, "baud": baud, "protocol": words[2], "detail": VARIANTS.get(variant, variant)}
+    rc = str(scan.get("waiting_rc") or "").split()
+    rc = check_rc({"port": rc[0], "baud": rc[1], "protocol": rc[2]}) if len(rc) >= 3 else None
+    if rc and rc["port"] != port:
+        link["rc"] = rc
+    return link
 
 
 def check_rc(rc) -> dict | None:
@@ -956,12 +976,15 @@ class FcLinkRuntime(QObject):
         text = " · ".join(parts)
         if live and self._state == "streaming":
             return {"text": text + " ✓" + (" · через камеру" if self._via_agent else ""), "ok": True}
+        late = bool(scan_waiting(scan))  # silent at the camera's start: waited for, not «found»
         if live and self._state == "waiting":
-            if scan:
+            if scan and not late:
                 return {
                     "text": text + " · даних немає: можливо, підключено інший польотник",
                     "ok": None,
                 }
+            return {"text": text + " · чекаю дані", "ok": None}
+        if late:
             return {"text": text + " · чекаю дані", "ok": None}
         if scan:
             return {"text": text + " · камера знайшла сама", "ok": True}
@@ -1304,7 +1327,7 @@ class FcLinkRuntime(QObject):
                 self._may_listen = self._may_listen or self._listening
             self.changed.emit()
             if self._active and device == self._device():
-                QTimer.singleShot(int(wait * 1000), self._start)
+                QTimer.singleShot(int(wait * 1000), self, self._start)
             return
         entry = dict(self._store.get(device, {}))
         if result is not None:

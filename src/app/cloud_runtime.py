@@ -890,6 +890,8 @@ class CloudAccount(QObject):
     def changePassword(self, old, new):
         """'' when done or started (``message`` says how it ended), else why not."""
         session = self._session() if self.available else None
+        if session is None and self._link():  # the cloud would keep the old one: never on this PC alone
+            return TEXT[self.store_trouble() or ("gone" if self._gone else "session")] + " Пароль не змінено."
         if session is None:
             reason = self._account.setPassword(old, new)
             if not reason and self._pending():  # not in the cloud yet: it goes there with the new one

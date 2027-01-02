@@ -825,7 +825,7 @@ class CameraAgent(QObject):
         if self._session and device != self._device:
             self._ask_status()  # the old camera's agent is dropped first; _finish then starts the new one
             return
-        QTimer.singleShot(0, self._ensure)
+        QTimer.singleShot(0, self, self._ensure)
 
     def _wanted(self) -> str:
         """The camera the agent should run on: the flown one, else the one whose ⚙ is open on the home screen, else the
@@ -1155,7 +1155,7 @@ class CameraAgent(QObject):
         if self._session and device_id != self._device:
             self._ask_status()  # the other camera's agent is dropped first; _finish then starts this one
             return
-        QTimer.singleShot(0, self._ensure)
+        QTimer.singleShot(0, self, self._ensure)
 
     def follow_trial(self, device_id):
         """A camera on a trial start of a new firmware keeps it only when it hears a station (camera_copies): with no
@@ -3068,7 +3068,7 @@ class CameraAgent(QObject):
         elif kind == "stop":
             self._message = "Керування через станцію вимкнено."
         if kind in ("stop", "drop") and self._ensure_timer.isActive():
-            QTimer.singleShot(0, self._ensure)  # another camera may be waiting for its agent
+            QTimer.singleShot(0, self, self._ensure)  # another camera may be waiting for its agent
         self.changed.emit()
 
     def _free(self, record) -> bool:
@@ -3346,7 +3346,7 @@ class CameraAgent(QObject):
                 self._stop_sending()
                 self._adopt_read = self._boot_tried = ""
                 self._next_try = 0.0
-                QTimer.singleShot(0, self._ensure)
+                QTimer.singleShot(0, self, self._ensure)
                 return
             # The pilot picked another camera: this one's agent stops. The controls are off already (_leave_control); an
             # agent whose controls cannot be switched is stopped on the known ground only.
@@ -5410,9 +5410,9 @@ class CameraAgent(QObject):
         camera_journal.note(self._host, "агент: камера перезапустилась, її власний агент уже відповідає", "так")
         if self._enabled:
             self._live = False
-            QTimer.singleShot(0, self._controls_back)
+            QTimer.singleShot(0, self, self._controls_back)
         else:
-            QTimer.singleShot(0, self._repair_not_needed)
+            QTimer.singleShot(0, self, self._repair_not_needed)
 
     def _repair_not_needed(self):
         """The controls are not on (the home screen, or a flight just opened), and the camera's own agent answered while the
@@ -5714,7 +5714,7 @@ class CameraAgent(QObject):
             self._adopting_until = 0.0
             self._stop_sending()
             self._next_try = 0.0
-            QTimer.singleShot(0, self._ensure)
+            QTimer.singleShot(0, self, self._ensure)
             return
         if self._adopt_parked:
             # The parked agent is gone (the camera restarted meanwhile): the usual start, nothing that may steer.
@@ -5725,7 +5725,7 @@ class CameraAgent(QObject):
             self._forget_session()
             self._next_try = 0.0
             camera_journal.note(host, "агент: залишеного агента вже немає — запускаю новий", "так")
-            QTimer.singleShot(0, self._ensure)
+            QTimer.singleShot(0, self, self._ensure)
             return
         self._adopting_until = 0.0
         if self._hold_frames:

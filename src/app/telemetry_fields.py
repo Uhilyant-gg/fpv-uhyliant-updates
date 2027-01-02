@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import Property, QCoreApplication, QObject, QTimer, Signal
+from PySide6.QtCore import Property, QCoreApplication, QObject, QTimer, Signal, Slot
 
 NORMALIZED_FIELDS = (
     "connected",
@@ -129,9 +129,20 @@ def _make_fields_class():
 
         members[name] = Property("QVariant", getter, notify=signal)
 
+    # For a binding that reads many values (the OSD's list of tiles): while ``telling()`` it keeps what it has and reads
+    # ``told``, whose signal comes once after the last value. A binding none of these values touches hears nothing.
+    members["toldChanged"] = told_changed = Signal()
+    members["told"] = Property(int, lambda self: self._told, notify=told_changed)
+
+    @Slot(result=bool)
+    def telling(self):
+        return self._telling
+
     def __init__(self, parent=None):
         QObject.__init__(self, parent)
         self._values = {}
+        self._telling = False
+        self._told = 0
 
     def update(self, values):
         """Take a whole telemetry snapshot; each changed value tells its own bindings, nothing else."""
@@ -144,14 +155,24 @@ def _make_fields_class():
                     continue
                 self._values[name] = value
                 changed.append(name)
-        for name in changed:
-            getattr(self, name + "Changed").emit()
+        # Asked again from inside (a slot that updates): only the outer call says the end.
+        outermost = len(changed) > 1 and not self._telling
+        if outermost:
+            self._telling = True
+        try:
+            for name in changed:
+                getattr(self, name + "Changed").emit()
+        finally:
+            if outermost:
+                self._telling = False
+                self._told += 1
+                self.toldChanged.emit()
         return changed
 
     def snapshot(self):
         return {name: self._values.get(name) for name in FIELDS}
 
-    members.update({"__init__": __init__, "update": update, "snapshot": snapshot})
+    members.update({"__init__": __init__, "update": update, "telling": telling, "snapshot": snapshot})
     return type("TelemetryFields", (QObject,), members)
 
 

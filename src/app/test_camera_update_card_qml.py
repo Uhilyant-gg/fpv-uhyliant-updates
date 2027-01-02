@@ -58,12 +58,13 @@ def one(window, name):
     return items[0]
 
 original_single_shot = QTimer.singleShot
-def single_shot(delay, callback):
+def single_shot(delay, *call):  # with or without the object it belongs to
+    callback = call[-1]
     name = getattr(callback, '__name__', '')
     if name == 'quit' and delay == 0:
         return
     if name != 'show_home':
-        return original_single_shot(delay, callback)
+        return original_single_shot(delay, *call)
     def verify():
         try:
             check()

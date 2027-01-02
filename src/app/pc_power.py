@@ -169,7 +169,7 @@ class PcPowerRuntime(QObject):
         self._window = window  # () -> the main window's handle (int), set by main
         self._event = event
         # The flight recorder starts in the same QML change: its «on» event goes after it (next turn of the loop).
-        self._defer = defer if defer is not None else (lambda fn: QTimer.singleShot(0, fn))
+        self._defer = defer if defer is not None else (lambda fn: QTimer.singleShot(0, self, fn))
         self.filter = EndSessionFilter(on_refused=self._refused, on_ending=self._ending)
         self._filters = filters  # the application (install/removeNativeEventFilter); None = QCoreApplication's
         self._filter_on = False

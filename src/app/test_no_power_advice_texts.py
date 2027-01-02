@@ -43,7 +43,7 @@ ORDER = re.compile(
 )
 ALLOWED = {
     # «Обладнання»: shown only when the drone is known disarmed on fresh data (test_ground_advice_qml).
-    "HardwareCheck.qml": ["вимкніть і ввімкніть дрон", "Перезапустіть камеру", ": вимкніть", "вимкніть сон"],
+    "HardwareCheck.qml": [": вимкніть", "вимкніть сон"],
     # usbTroubleTodo: read only by HardwareCheck, on the ground.
     "camera_pip.py": ["повертає її сама, поки дрон роззброєний", "Камера дрона спробувала все"],
     "controller_serial.py": ["увімкніть дрон і камеру"],  # nothing answers: the drone is off

@@ -132,6 +132,9 @@ class GroupRuntime(QObject):
         self._ends = {}  # camera -> (mark, begun, left): flights left whose end the server has not confirmed yet
         # (camera, begun) -> is that flight known to be over? main: armed_memory. Not known = the drone may still fly.
         self.flight_over = lambda camera, since: False
+        # camera -> does this station hold its controls, by its agent: True, False = it only looks, None = not known.
+        self.holds_controls = lambda camera: None
+        self._held = None  # ... as last said to the group
         self._sync_busy = False
         self._name_sent = None  # the station name the group last took (None: not sent in this run)
         self._my_node = ''
@@ -1264,6 +1267,19 @@ class GroupRuntime(QObject):
                 due[camera] = mark
         return due
 
+    def _holds(self, camera):
+        try:
+            return self.holds_controls(camera) if camera else None
+        except Exception:  # noqa: BLE001 - not known: as an older station
+            return None
+
+    @Slot()
+    def controlsChanged(self):
+        """The controls came or went: the group hears it now, not at the next round."""
+        held = self._holds(self._flying)
+        if held is not None and held != self._held and self._flying == getattr(self._devices, 'activeId', ''):
+            self._sync_soon.start()
+
     @Slot()
     def syncNow(self):
         if not self._in_group() or self._sync_busy:
@@ -1271,13 +1287,14 @@ class GroupRuntime(QObject):
         active = getattr(self._devices, 'activeId', '') or ''
         self._note_flight(active)
         mark, ends = self._flight[0], self._ends_due()
+        holds = self._held = self._holds(active)
         changes = self._sync.changes()
         deleted = self._sync.removed.ids(ASK)
         # Disk and key store reads (flash key, settings files, SSH key) happen in the sync thread, not here:
         # on the screen's thread they froze the start for 2.7 s (bench run 2.1.38).
         if self._account.mode == 'owner':
             self._sync_busy = True
-            self._sync_run(lambda: self._synced.emit(self._owner_sync(changes, ends, active, mark, deleted)))
+            self._sync_run(lambda: self._synced.emit(self._owner_sync(changes, ends, active, mark, deleted, holds)))
             return
         self._sync_busy = True
         hub = self.wireguard_hub
@@ -1339,7 +1356,10 @@ class GroupRuntime(QObject):
                     code, _ = http_json('POST', flight, {'cameraId': camera_id, 'active': False, 'flight': ended})
                     self._note_end(result, camera_id, ended, code)
                 if active:
-                    code, body = http_json('POST', flight, {'cameraId': active, 'active': True, 'flight': mark})
+                    word = {'cameraId': active, 'active': True, 'flight': mark}
+                    if holds is not None:
+                        word['controls'] = holds  # an older server leaves it aside
+                    code, body = http_json('POST', flight, word)
                     result['refused'] = body.get('flyingBy', '') if code == 409 else ''
                 code, body = http_json('GET', self._server_url('/v1/cameras'))
                 if code == 200:
@@ -1398,11 +1418,11 @@ class GroupRuntime(QObject):
         else:
             fn()
 
-    def _owner_sync(self, changes, ends, active, mark='', deleted=()):
+    def _owner_sync(self, changes, ends, active, mark='', deleted=(), holds=None):
         """The group PC talks to its own group server's state directly (no HTTP); in the sync thread."""
         try:
             flash_out, outgoing = self._gather_outgoing()
-            return self._owner_sync_steps(changes, flash_out, outgoing, ends, active, mark, deleted)
+            return self._owner_sync_steps(changes, flash_out, outgoing, ends, active, mark, deleted, holds)
         except Exception as error:  # noqa: BLE001 - as the member's sync: always an answer (audit 2.1.48, S4)
             self._sync_fault(error)
             return self._no_answer()
@@ -1419,7 +1439,7 @@ class GroupRuntime(QObject):
             'settingsPending': [],
         }
 
-    def _owner_sync_steps(self, changes, flash_out, outgoing, ends, active, mark, deleted=()):
+    def _owner_sync_steps(self, changes, flash_out, outgoing, ends, active, mark, deleted=(), holds=None):
         node = self._state.node_id
         result = {
             'sent': [],
@@ -1453,7 +1473,7 @@ class GroupRuntime(QObject):
         for camera_id, ended in ends.items():
             self._note_end(result, camera_id, ended, self._state.flight(node, camera_id, False, ended)[0])
         if active:
-            code, body = self._state.flight(node, active, True, mark)
+            code, body = self._state.flight(node, active, True, mark, holds)
             result['refused'] = body.get('flyingBy', '') if code == 409 else ''
         result['cameras'] = self._state.cameras(self._state.node_id)
         result['removed'] = self._state.removed_cameras()

@@ -821,7 +821,10 @@ SETUP_RESULTS = {
     -1: ("failed", "Windows не дала дозволу. Натисніть ще раз і погодьтеся («Так»)."),
     10: ("failed", "Встановлення WireGuard не завершилося. Спробуйте ще раз."),
     11: ("failed", "WireGuard не знайдено після встановлення. Спробуйте ще раз."),
-    12: ("failed", "WireGuard встановлено, але хаб не запустився. Спробуйте ще раз або перезапустіть ПК."),
+    12: (
+        "failed",
+        "WireGuard встановлено, але хаб не запустився. Спробуйте ще раз; якщо не допоможе — перезапустіть ПК.",
+    ),
     14: ("failed", "Не вдалося визначити користувача Windows."),
     15: ("failed", "Файл налаштування змінено під час запуску — нічого не встановлено. Спробуйте ще раз."),
     16: ("failed", "Інсталятор WireGuard не має підпису WireGuard — його не запущено."),
@@ -2684,7 +2687,7 @@ class WireGuardHub(QObject):
         self._meet_busy = False
         if self._meet_again:  # this PC moved during that look (its publish may have gone out from the old network)
             self._meet_again = False
-            QTimer.singleShot(0, self.meetTick)
+            QTimer.singleShot(0, self, self.meetTick)
         every = int((_meet.FAST_EVERY_S if self._fast() else _meet.EVERY_S) * 1000)
         if self._silent and self._starting():  # just started, a camera not there yet: looked for every second
             every = int(_meet.FAST_EVERY_S * 1000)

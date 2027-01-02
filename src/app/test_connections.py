@@ -505,7 +505,7 @@ def test_failed_setup_is_retried_later_and_shown_on_the_card(setup_runtime):
     rt.select("c1", "static")
     rt.refresh()  # the camera answers on the local network: told to send to «Адреса станції»
     assert rt.calls == [("192.168.1.10", "93.170.12.5", 5600)]
-    assert rt.statuses["c1"]["static"]["label"] == "потрібен пароль камери"
+    assert rt.statuses["c1"]["static"]["label"] == "станція не може увійти на камеру"
     rt.refresh()
     assert len(rt.calls) == 1, "no immediate retry"
     rt.clock.now += 61

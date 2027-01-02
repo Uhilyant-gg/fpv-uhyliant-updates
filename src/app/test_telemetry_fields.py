@@ -193,6 +193,66 @@ assert item.property('rollRuns') - r0 == 48, item.property('rollRuns')
     assert result.returncode == 0, result.stderr
 
 
+def test_one_snapshot_rebuilds_the_osd_tiles_once():
+    """Each of its dozen values rebuilt the whole list with every tile: 115-230 ms of the screen's thread."""
+    script = r"""
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlComponent, QQmlEngine
+from PySide6.QtQuick import QQuickItem  # noqa: F401  (childItems)
+from telemetry_fields import TelemetryFields
+app = QGuiApplication([])
+engine = QQmlEngine()
+component = QQmlComponent(engine, QUrl.fromLocalFile('OsdOverlay.qml'))
+def overlay(fields):
+    item = component.createWithInitialProperties({'telemetry': fields, 'width': 1280, 'height': 720})
+    assert item is not None, [e.toString() for e in component.errors()]
+    return item
+def tiles(item):
+    shown = {}
+    for c in item.childItems():
+        if c.objectName().startswith('osd-') and c.property('tileText') is not None:
+            shown[c.objectName()] = (c.isVisible(), c.property('tileText'), c.x(), c.y(), c.width())
+    assert len(shown) == 16, shown
+    return shown
+DATA = dict(connected=True, armed=False, flightMode='STABILIZE', batteryVoltage=15.9, batteryRemaining=88, gpsFix=3,
+            satellites=14, altitude=180.0, groundSpeed=4.0, heading=120, homeDistance=35.0, homeBearing=20.0,
+            linkQuality=99, roll=1.0, pitch=2.0)
+def same_as_fresh(live):
+    fresh = TelemetryFields(); fresh.update(fields.snapshot())
+    assert tiles(live) == tiles(overlay(fresh))
+fields = TelemetryFields(); fields.update({'connected': False})
+live = overlay(fields)
+told = []
+live.tilesChanged.connect(lambda: told.append(1))
+def rebuilt(**values):
+    told.clear(); fields.update(dict(fields.snapshot(), **values)); return len(told)
+# Right after the call, without a turn of the loop: the tiles say what came, as if it had always been so.
+assert rebuilt(**DATA) == 1, told
+assert '15,9' in tiles(live)['osd-battery'][1], tiles(live)
+same_as_fresh(live)
+assert rebuilt(roll=3.0, pitch=4.0) == 0, 'no tile shows these'
+assert rebuilt(batteryVoltage=15.1) == 1 and '15,1' in tiles(live)['osd-battery'][1]
+assert rebuilt(armed=True, groundSpeed=9.0, altitude=181.0) == 1
+same_as_fresh(live)
+# A slot that updates again from inside: the last word still reaches the tiles.
+def again():
+    if fields.armed is False and fields.altitude != 7.0:
+        fields.update(dict(fields.snapshot(), altitude=7.0))
+fields.armedChanged.connect(again)
+rebuilt(armed=False, batteryVoltage=14.0, groundSpeed=1.0)
+assert ' 7 ' in tiles(live)['osd-altitude'][1], tiles(live)
+same_as_fresh(live)
+assert rebuilt(connected=False) == 1
+same_as_fresh(live)
+"""
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    result = subprocess.run(
+        [sys.executable, "-c", script], cwd=HERE, capture_output=True, text=True, encoding="utf-8", env=env, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_the_controller_osd_is_a_picture_drawn_off_the_gui_thread():
     script = r"""
 import threading

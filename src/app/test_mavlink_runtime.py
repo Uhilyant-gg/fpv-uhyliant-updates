@@ -209,6 +209,68 @@ class Tests(unittest.TestCase):
         worker._handle(status(1, 9))
         self.assertEqual(worker._data['consumedMah'], 9, 'a drone whose only battery has another number')
 
+    def test_the_voltage_of_two_batteries_does_not_take_turns(self):
+        """PX4 tells the emptiest battery's voltage in SYS_STATUS and every battery's own in BATTERY_STATUS."""
+
+        def system(volts):
+            return SimpleNamespace(
+                get_type=lambda: 'SYS_STATUS', voltage_battery=volts, current_battery=900, battery_remaining=40
+            )
+
+        def battery(number, volts):
+            return SimpleNamespace(
+                get_type=lambda: 'BATTERY_STATUS',
+                id=number,
+                voltages=[volts, 65535],
+                current_battery=900,
+                battery_remaining=40,
+                current_consumed=500,
+            )
+
+        def shown(autopilot, *messages):
+            worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
+            worker._account = lambda *_: True
+            worker._data['autopilotType'] = autopilot
+            seen = []
+            for message in messages:
+                worker._handle(message)
+                seen.append(worker._data.get('batteryVoltage'))
+            return worker, seen
+
+        flight = (battery(0, 46900), battery(1, 50900), system(50900), battery(0, 46800), system(50900))
+        worker, seen = shown('PX4', *flight)
+        self.assertEqual(seen, [46.9, 46.9, 46.9, 46.8, 46.8])
+        worker._battery_heard[0] = (time.monotonic() - 60, 0.5)
+        worker._battery_says['batteryVoltage'] = time.monotonic() - 60
+        worker._handle(system(45000))
+        self.assertEqual(worker._data['batteryVoltage'], 45, 'its own message has stopped')
+        # One battery: both tell of it, the newer one counts, so a falling voltage is never late.
+        self.assertEqual(shown('PX4', battery(0, 46900), system(43000))[1], [46.9, 43])
+        # ArduPilot's SYS_STATUS is the first battery's: a fall is not late with two batteries either.
+        ardupilot = shown('ARDUPILOTMEGA', battery(0, 46900), battery(1, 50900), system(43000))[1]
+        self.assertEqual(ardupilot, [46.9, 46.9, 43])
+
+    def test_the_cells_after_the_tenth_are_counted(self):
+        """12S with its cells told one by one: 10 in «voltages», the rest in «voltages_ext»; 39 V took turns with 46,8 V."""
+        worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
+        worker._account = lambda *_: True
+        for number in (0, 1):
+            worker._handle(
+                SimpleNamespace(
+                    get_type=lambda: 'BATTERY_STATUS',
+                    id=number,
+                    voltages=[3900] * 10,
+                    voltages_ext=[3900, 3900, 0, 0],
+                    current_battery=900,
+                    battery_remaining=40,
+                    current_consumed=500,
+                )
+            )
+        self.assertAlmostEqual(worker._data['batteryVoltage'], 46.8)
+        self.assertEqual((worker._data['cellCount'], worker._data['cellVoltage']), (12, 3.9))
+        other = worker._other_batteries[1][1]
+        self.assertEqual((round(other['batteryVoltage'], 1), other['cellCount']), (46.8, 12))
+
     def test_sys_status_of_another_battery_does_not_take_turns_with_battery_status(self):
         """PX4 with two batteries (second review of PR 1085): the percent jumped 80 → 40 → 80, with one battery's mAh."""
 
