@@ -513,7 +513,7 @@ def test_the_pilot_is_told_after_the_flight(tmp_path):
 def test_the_shape_of_a_video_loss_reaches_the_record():
     # A key written differently in one of the three places would silently record nothing (review of the J change).
     source = (Path(__file__).parent / "startup_flight.py").read_text(encoding="utf-8")
-    keys = "cutPackets videoPackets lostRun lostInFrame lostGapMs relayRefused relayFailed videoVia".split()
+    keys = "cutPackets videoPackets lostRun lostInFrame lostGapMs relayRefused relayFailed relayCopies videoVia".split()
     for key in keys:
         assert key in fr.FIELDS and key in fl._SLOW_KEYS and f"'{key}': " in source, key
 

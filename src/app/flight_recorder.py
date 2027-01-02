@@ -85,6 +85,7 @@ FIELDS = {
     "lostGapMs": "the silence before the packet after that gap, ms, as the relay read them (its own thread late = wrong: guiLagMs, pcCpuPct)",
     "relayRefused": "packets on the video port the relay did not take: not from the camera (last second)",
     "relayFailed": "packets or network calls that failed in the relay, both streams (last second)",
+    "relayCopies": "old packets that came once more and were not taken, all streams of the camera (last second)",
     "videoVia": "the way the video itself came: tunnel (WireGuard) / direct",
     "fec": "«Захист від втрат» state",
     "pingMs": "the connection's own probe round trip, ms",
