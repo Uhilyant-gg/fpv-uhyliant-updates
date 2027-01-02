@@ -360,7 +360,7 @@ def test_a_restart_waits_while_this_station_flies_or_records(who):
     )
     world = dict(
         account=types.SimpleNamespace(inFlight=True),
-        group=types.SimpleNamespace(others_fly=lambda: False),
+        group=types.SimpleNamespace(why_others=lambda: False),
         drone_armed=lambda: False,
         rt=types.SimpleNamespace(camera_flash=types.SimpleNamespace(busy=False)),
         d=types.SimpleNamespace(items=[]),

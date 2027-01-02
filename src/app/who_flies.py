@@ -162,6 +162,7 @@ class _Camera:
     pilot_at: float | None = None  # when its pilot was last heard (or the drone known to be armed)
     times: int = 0  # logins in a row that heard «flown»
     mute: int = 0  # answers in a row without a word, from our firmware
+    nobody_at: float | None = None  # when it last said clearly that nobody flies it, and nothing else since
     guess: bool = False  # «flown» only because the camera has just started: nobody is named, nothing is steered
     young_until: float = 0.0  # ... and «nobody» is no word before this
     text: str = ""  # the camera's session file, read in the same login
@@ -206,6 +207,12 @@ class WhoFlies:
         with self._lock:
             c = self._cameras.get(device)
             return bool(c and c.flown and time.monotonic() < c.until)
+
+    def nobody_since(self, device, moment) -> bool:
+        """The camera itself has said after ``moment`` that nobody flies it, and that still holds; asks nothing."""
+        with self._lock:
+            c = self._cameras.get(device)
+            return bool(c and c.nobody_at is not None and c.nobody_at > moment and time.monotonic() < c.until)
 
     def unclear(self, device) -> bool:
         """«Flown» stood on nothing but the camera's fresh start, be its time over or not: no clear answer has come since.
@@ -297,6 +304,7 @@ class WhoFlies:
             else:
                 hold = FREE_S if flown is not None else SILENT_S if 0 < c.mute < SILENT_TIMES else MUTE_S
                 c.flown, c.until, c.flown_at, c.times = False, at + hold, None, 0
+            c.nobody_at = at if flown is False and not c.flown else None
             c.since = None
             return flown
 

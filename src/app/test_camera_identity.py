@@ -276,6 +276,37 @@ def test_a_camera_found_only_in_the_tunnel_is_reached_there(station):
     assert station.items[0]["host"] == "10.47.1.1"
 
 
+def test_a_login_that_failed_in_the_lan_does_not_send_the_record_to_the_tunnel(station, monkeypatch):
+    """The camera is at its LAN address and only did not let the search in there this time (busy, a cut login)."""
+    import threading
+
+    import devices_routeaware as module
+    import route_discovery
+
+    did = saved_uhiles(station)
+    asked = []
+    table = {"192.168.1.10": A}
+    monkeypatch.setattr(ci, "neighbour_macs", lambda: table)
+    monkeypatch.setattr(route_discovery, "_tcp_open", lambda host, port, _c: asked.append((host, port)) or door[0])
+    monkeypatch.setattr(module, "discover_targets", lambda *_a: [ours_at("10.47.1.1", did)])
+
+    def search():
+        worker = module.DiscoveryWorker([], saved={did: ("192.168.1.10", ci.known_macs(station.items[0]))})
+        worker.cancel = threading.Event()
+        station._worker = worker
+        worker.done.connect(station._on_done)
+        worker.run()
+        return station.items[0]["host"]
+
+    door = [True]
+    assert search() == "192.168.1.10" and asked == [("192.168.1.10", 22)]
+    table["192.168.1.10"] = B  # the router gave the address to another device
+    assert search() == "10.47.1.1"
+    station.take_host(did, "192.168.1.10", "")
+    table["192.168.1.10"], door[0] = A, False  # the camera has left the LAN
+    assert search() == "10.47.1.1"
+
+
 def test_another_camera_at_the_old_lan_address_does_not_hold_the_record(station):
     """Our camera is reached only through the tunnel and the router gave its old LAN address to another one."""
     did = saved_uhiles(station)

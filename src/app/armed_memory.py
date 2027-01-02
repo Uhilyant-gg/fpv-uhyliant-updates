@@ -28,35 +28,64 @@ class Elsewhere:
     """elsewhere(camera): does another station fly it? In doubt it does not: our own armed drone counts as flying.
 
     What this station flies itself is ours always. A camera it opened only to watch (only_watches) is another pilot's,
-    also after «Вийти»; not known whether it steered = it did. After «Вийти» our own stays ours until the group says
-    another pilot took it since: a list from before, or a lock on the flight given before, says nothing (a takeover the
-    group has not followed yet). For any other camera: the group's list while it is fresh."""
+    also after «Вийти»; not known whether it steered = it did. That flight of his ends when the drone is seen disarmed,
+    when a list of the group from after the watching names nobody, or LONGEST_S after it. After «Вийти» our own stays
+    ours until the group says another pilot took it since: a list from before, or a lock on the flight given before,
+    says nothing (a takeover the group has not followed yet). For any other camera: the camera's own fresh word, and the
+    group's list while it is fresh."""
 
     def __init__(self, account, devices, group, clock=time.monotonic):
         self._account, self._devices, self._group, self._clock = account, devices, group, clock
         # only_watches(camera) -> this station opened it and another one is known to fly it (camera_agent, startup_cameras)
         self.only_watches = lambda camera: False
+        # flown_elsewhere(camera) -> the camera itself has said just now that another station flies it (camera_agent). Not
+        # asked for one this station flew last: its armed drone without a pilot looks the same there.
+        self.flown_elsewhere = lambda camera: False
         self._flown = ""  # the camera open in flight now
         self._ours = {}  # each camera opened in flight -> when we last flew it, None = last time we only watched
+        self._watched_at = {}  # ... and when that was
+        self._landed = set()  # cameras whose last word was «disarmed»
 
     def __call__(self, camera) -> bool:
         flown = self._devices.activeId if self._account.inFlight else ""
         if self._ours.get(self._flown) is not None:
             self._ours[self._flown] = self._clock()
+        if self._flown:
+            self._watched_at[self._flown] = self._clock()  # open until this moment, as far as is known
         if flown:
-            self._ours[flown] = None if self._watched(flown) else self._clock()
+            self._ours[flown] = None if self._asks(self.only_watches, flown) else self._clock()
+            self._watched_at[flown] = self._clock()
         self._flown = flown
-        if camera in self._ours:
-            if self._ours[camera] is None:
-                return True
-            if camera == flown:
-                return False
-            return bool(self._group.flown_since(camera, self._ours[camera]))
-        return bool(self._group.flying_now(camera))
+        # Asked from the screen's thread and from workers: each word is read once, the other one may take it away meanwhile.
+        ours = self._ours.get(camera, "")  # "" = not opened here
+        if camera != flown and ours is None and self._his_flight_ended(camera):
+            self._ours.pop(camera, None)
+            ours = ""
+        if ours is None:
+            return True
+        if ours != "":
+            return camera != flown and bool(self._group.flown_since(camera, ours))
+        return bool(self._group.flying_now(camera)) or self._asks(self.flown_elsewhere, camera)
 
-    def _watched(self, camera) -> bool:
+    def heard(self, camera, armed):
+        """The flight controller's word about this camera's drone; not known says nothing."""
+        if armed is True:
+            self._landed.discard(camera)
+        elif armed is False:
+            self._landed.add(camera)
+
+    def _his_flight_ended(self, camera) -> bool:
+        if self._asks(self.flown_elsewhere, camera):
+            return False
+        at = self._watched_at.get(camera, self._clock())
+        return (
+            camera in self._landed or self._clock() - at > LONGEST_S or bool(self._group.nobody_flies_since(camera, at))
+        )
+
+    @staticmethod
+    def _asks(word, camera) -> bool:
         try:
-            return bool(self.only_watches(camera))
+            return bool(word(camera))
         except Exception:  # noqa: BLE001 - in doubt the drone is ours
             return False
 
@@ -91,6 +120,9 @@ class ArmedMemory:
             self._camera = camera
         if at is None or self._since is None or at > self._since:  # else still the last word of the camera before
             self._source = self._camera
+        hear = getattr(self.elsewhere, "heard", None)
+        if self._source and hear is not None:
+            hear(self._source, armed)
         # Asked at every word, not only an armed one: so it learns when our own flight ended.
         elsewhere = bool(self._source and self.elsewhere(self._source))
         theirs = armed is True and elsewhere

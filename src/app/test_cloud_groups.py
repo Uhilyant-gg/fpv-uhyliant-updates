@@ -268,7 +268,7 @@ def test_a_server_removed_from_the_list_leaves_its_cloud_group(tmp_path, monkeyp
         runtime.askLeave(sid)
         client.calls.clear()
         assert runtime.removeServer(sid) == bool(action)
-        assert [c[0] for c in client.calls] == ([action] if action else [])
+        assert [c[0] for c in client.calls if c[0] != 'read'] == ([action] if action else [])
         assert [s['mode'] for s in account.servers] == (['local'] if action else ['local', 'owner'])
 
 
