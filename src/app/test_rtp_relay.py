@@ -262,7 +262,9 @@ def test_smoother_releases_on_the_cameras_clock_within_the_cap():
     assert abs(third - (10.0 + 2 / 30 - 0.005 + 0.02)) < 1e-6, "an early one moves the schedule to the quickest"
 
 
-@pytest.mark.parametrize("fps, step", [(30, 1500), (15, 3000), (10, 3000), (25, 3000), (30, 3000), (15, 6000), (60, 1500)])
+@pytest.mark.parametrize(
+    "fps, step", [(30, 1500), (15, 3000), (10, 3000), (25, 3000), (30, 3000), (15, 6000), (60, 1500)]
+)
 def test_the_picture_is_smoothed_on_a_camera_clock_of_any_rate(fps, step):
     """Firmware before 99 steps its RTP time by the sensor's frame, not by the sent one; firmware 99 tells true time."""
     relay = RtpRelay(free_udp_port(), free_udp_port())

@@ -359,24 +359,27 @@ def test_a_refused_search_still_listens_once_there_is_memory(tmp_path, monkeypat
 # --- the screen's thread goes on at once while the new one works
 
 
-def test_a_busy_new_thread_does_not_hold_the_screen_s_thread():
-    """«Почати політ» starts 12 threads; each that worked at once kept Python's lock 5 ms and longer (O11)."""
-    stood, threads = [], []
+def test_a_busy_new_thread_does_not_hold_the_screen_s_thread(monkeypatch):
+    """«Почати політ» starts 12 threads; each that worked at once kept Python's lock 5 ms and longer (O11).
+    By the order of things, not by the clock: a busy PC made the milliseconds of this test its own."""
+    back, naps, worked_first = threading.Event(), [], []
+    monkeypatch.setattr(thread_start.time, "sleep", lambda s: (naps.append(s), back.wait(5)))
 
     def busy():
+        worked_first.append(not back.is_set())
         until = time.perf_counter() + 0.02
         while time.perf_counter() < until:
             pass
 
     for _ in range(15):
+        back.clear()
         thread = threading.Thread(target=busy, daemon=True)
-        before = time.perf_counter()
         thread_start.start(thread)
-        stood.append(time.perf_counter() - before)
+        back.set()  # the screen's thread goes on
         thread_start.join(thread)
-        threads.append(thread)
-    assert sorted(stood)[7] < 0.003, stood  # the middle one: this PC may be busy with something else
-    assert all("run" not in vars(thread) for thread in threads)
+        assert "run" not in vars(thread)
+    assert worked_first == [False] * 15
+    assert naps == [thread_start.LET_GO_S] * 15 and thread_start.LET_GO_S <= 0.002, "and the work comes no later"
 
 
 def test_a_thread_started_by_another_one_begins_at_once():
