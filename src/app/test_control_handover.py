@@ -2412,7 +2412,7 @@ def test_a_question_is_answered_by_a_second_press(tmp_path):
     assert not b.handoverAsked
     b.takeOver()
     assert b.handoverAsked and b._claim is None, "opened anew: asked anew"
-    later(ca.ASKED_S)
+    later(ca.ASKED_S + 1)  # past the limit, not on it: the clock of Windows goes in steps of 16 ms
     assert not b.handoverAsked, "pressed once long ago"
     b.takeOver()
     later(1.2)
