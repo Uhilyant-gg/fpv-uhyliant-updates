@@ -427,6 +427,37 @@ def test_what_moves_is_told_again_after_a_frame_without_it(at, ground, size):
     assert tracker.obj.left, "it was seen to leave its place after that frame too"
 
 
+class _Hopping(ot.TargetTracker):
+    """Where the object's motion is strongest hops about inside the object: a working px ahead of where it is told
+    in one frame, a working px behind in the next (a slow small thing on a trembling camera: its nose, its tail)."""
+
+    def __init__(self, hop):
+        super().__init__()
+        real, count = self.obj._see_it_leave, [0]
+
+        def hopping():
+            real()
+            if self.obj._born is not None:
+                count[0] += 1
+                side = hop * K * (1 if count[0] % 2 else -1)
+                self.obj._born = (self.obj._born[0] + side, self.obj._born[1])
+
+        self.obj._see_it_leave = hopping
+
+
+def test_the_mark_goes_the_motions_way_and_does_not_hop_with_its_strongest_place():
+    # 640, fox, a 6-px car from standing, the camera trembling (2027-01-02): the mark was put where the motion was
+    # strongest in every frame, hopped half the object with it, and stayed where the last hop had it
+    size, hop = 3.0, 1.0
+    tracker, errors, _ = _drive(200, size=size, speed=(0.3, 0.12), ground=_look_alikes(size, 6.0, 3.5))
+    plain = max(errors[60:])
+    tracker, errors, _ = _drive(
+        200, size=size, speed=(0.3, 0.12), ground=_look_alikes(size, 6.0, 3.5), tracker=_Hopping(hop)
+    )
+    assert tracker.moving and tracker.obj.left
+    assert max(errors[60:]) < plain + 0.5 * hop, (max(errors[60:]), plain)
+
+
 class _Judged(ot.TargetTracker):
     """Notes in which frames (0: the click's own) the judge of motion worked."""
 

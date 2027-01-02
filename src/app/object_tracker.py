@@ -1674,10 +1674,26 @@ class ObjectTracker:
             self._held += 1
         if self.carried:
             x, y = self._born
-            if anchored and math.hypot(first[0] - x, first[1] - y) <= (0.5 * self.size * self.scale + BORN_REACH) * k:
+            body = (0.5 * self.size * self.scale + BORN_REACH) * k
+            if anchored and math.hypot(first[0] - x, first[1] - y) <= body:
                 # (its look at the click, surely found within its own body of where its motion is strongest, is the
                 # place clicked to the pixel: the strongest motion is at the edge of a big object, not its middle)
                 x, y = first[0], first[1]
+            else:
+                # The mark goes the motion's WAY, not onto its strongest place of every frame. That place is
+                # somewhere on the object — its nose, its tail, the ground it has just left —, another one every
+                # frame, and the slower the object the wider it hops (its pictures differ less than the camera's
+                # trembling does). The mark put there frame by frame hopped with it, the look was renewed at every
+                # hop, and the frame the motion was no more followed (the judge's pictures begin anew every moment on
+                # a trembling camera) the mark stayed for good where the last hop had it, half the object aside, its
+                # look the object smeared with the ground (640, fox, a 6-px car from standing at 0.5 px a frame, the
+                # click a pixel aside: 43 % held, 98 % with no judge at all). So it goes on as it went (the ground
+                # and its own speed) and takes of the way to the motion's place the part its speed takes of a hop —
+                # and all of what is farther than its own body: there the object is not where the mark goes.
+                hop = math.hypot(x - gx, y - gy)
+                if hop > 0:
+                    f = max(0.3 * min(1.0, JUMP * k / hop), 1.0 - body / hop)
+                    x, y = gx + f * (x - gx), gy + f * (y - gy)
             self._rode = 0
             self._put = (x, y)
         else:
