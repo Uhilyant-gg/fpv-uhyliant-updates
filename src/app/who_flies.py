@@ -121,7 +121,9 @@ def settle(ask, waiting, sleep, clock):
     the camera's last word «flown», no word now| refuse                   | refuse
     «flown» only by a fresh start, or the group| wait, refuse at the end  | wait, refuse at the end
       not heard yet                            |                          |
-    nothing known, the question fails          | refuse (no answer)       | go; just opened and not read yet: wait
+    nothing known, the question fails          | refuse (no answer)       | go
+    ... camera just opened here, or this       | restart: wait; flash:    | wait, refuse at the end
+      station's old session not answered yet   |   refuse (no answer)     |
     a wait began and the question fails        | restart: wait; flash:    | wait, refuse at the end
                                                |   refuse (no answer)     |
     an agent before 2.1.54 of another station  | as its armed note says   | refuse
