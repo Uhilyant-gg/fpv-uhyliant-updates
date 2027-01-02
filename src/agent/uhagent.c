@@ -2052,7 +2052,7 @@ static const char *const MAV_PARAMS[] = {
     "RC8_REVERSED", "RC9_REVERSED", "RC10_REVERSED", "RC11_REVERSED", "RC12_REVERSED", "RC13_REVERSED",
     "RC14_REVERSED", "RC15_REVERSED", "RC16_REVERSED",
     "FS_THR_ENABLE", "THR_FAILSAFE", "FS_LONG_ACTN", "FS_ACTION", "Q_ENABLE",
-    "MODE_CH"};  /* new ones only at the end: an index means the same to every station */
+    "MODE_CH", "TUNE", "TUNE_CHAN", "ICE_START_CHAN"};  /* new ones only at the end: an index means the same to every station */
 #define MAV_PARAMS_N ((int)(sizeof MAV_PARAMS / sizeof MAV_PARAMS[0]))
 
 /* MAVLink 2 PARAM_REQUEST_READ (20) for one of MAV_PARAMS: param_index −1 (by name), target 0/0 (any system: the

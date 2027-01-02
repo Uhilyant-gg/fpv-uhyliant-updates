@@ -170,7 +170,14 @@ shot = os.environ.get("SHOT")
 if shot:
     pump(0.3)
     w.grabWindow().save(shot)
-agent.set(handoverHint="")
+# A knob this radio may not have: a question, answered by the second press.
+agent.set(handoverAsk=True)
+pump(0.2)
+assert find("acceptOffer").property("enabled") and find("acceptOffer").property("text") == "Прийняти"
+agent.set(handoverAsked=True)
+pump(0.2)
+assert find("acceptOffer").property("text") == "Так, усе одно"
+agent.set(handoverHint="", handoverAsk=False, handoverAsked=False)
 pump(0.2)
 assert not find("offerMatch").property("visible") and find("acceptOffer").property("enabled")
 find("acceptOffer").clicked.emit()

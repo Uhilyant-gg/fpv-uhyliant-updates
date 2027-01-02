@@ -1792,7 +1792,7 @@ def test_on_a_mavlink_port_the_agent_writes_only_parameter_reads(tmp_path, agent
         st = fc_status(sock, addr, 1, True)
         assert st["fc"]["reading"]
         sock.sendto(fc_ask_raw(2, [0x101, 110, 0x100 + 999, 0x125, 0x126, 0x127]), addr)  # at most 8 in one request
-        sock.sendto(fc_ask_raw(3, [0x128, 0x129, 0x12A, 0x12B, 0x12C]), addr)
+        sock.sendto(fc_ask_raw(3, [0x128, 0x129, 0x12A, 0x12B, 0x12C, 0x12D, 0x12E, 0x12F]), addr)
         raw = read_all(master)
         parser = mavlink.MAVLink(None)
         got = [m for m in parser.parse_buffer(raw) or []]
@@ -1805,9 +1805,58 @@ def test_on_a_mavlink_port_the_agent_writes_only_parameter_reads(tmp_path, agent
             ("PARAM_REQUEST_READ", "FS_ACTION", -1),
             ("PARAM_REQUEST_READ", "Q_ENABLE", -1),
             ("PARAM_REQUEST_READ", "MODE_CH", -1),
-        ], raw  # 0x12C is past the last name: refused
+            ("PARAM_REQUEST_READ", "TUNE", -1),
+            ("PARAM_REQUEST_READ", "TUNE_CHAN", -1),
+            ("PARAM_REQUEST_READ", "ICE_START_CHAN", -1),
+        ], raw  # 0x12F is past the last name: refused
         st = fc_status(sock, addr, 4, True)
-        assert st["fc"]["asks"] == 8 and st["fc"]["refused"] == 3
+        assert st["fc"]["asks"] == 11 and st["fc"]["refused"] == 3
+    finally:
+        proc.kill()
+        os.close(master)
+        os.close(slave)
+
+
+def test_an_agent_without_the_newest_names_answers_all_the_others(tmp_path, agent_cc):
+    """A new station with the camera's older agent: it refuses the three it does not have, and nothing else of that
+    request (the station's own order, the whole list)."""
+    import termios
+
+    from pymavlink.dialects.v20 import ardupilotmega as mavlink
+
+    from fc_link import PARAM_BATCH, PARAM_ORDER
+    from fc_switches import KNOB_PARAMS, MAV_PARAM_NAMES
+
+    source = (Path(__file__).resolve().parents[1] / "agent" / "uhagent.c").read_text(encoding="utf-8")
+    older = source.replace(', "TUNE", "TUNE_CHAN", "ICE_START_CHAN"};', "};")
+    assert older != source
+    (tmp_path / "older.c").write_text(older, encoding="utf-8")
+    binary = tmp_path / "older"
+    subprocess.run([agent_cc, "-O2", "-pthread", "-o", str(binary), str(tmp_path / "older.c")], check=True)
+    master, slave, path = open_pty(termios.B115200)
+    port = free_port()
+    link = {"port": path, "baud": 115200, "protocol": "MAVLink"}
+    conf = ca.config_text(link, KEY, "stop", [], control=False).replace(f"udp={ca.UDP_PORT}", f"udp={port}")
+    (tmp_path / "conf").write_text(conf)
+    proc = subprocess.Popen([str(binary), str(tmp_path / "conf")])
+    wait_listening(port, proc)
+    time.sleep(0.2)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.settimeout(1)
+    addr = ("127.0.0.1", port)
+    try:
+        assert fc_status(sock, addr, 1, True)["fc"]["reading"]
+        raw = b""
+        for n in range(0, len(PARAM_ORDER), PARAM_BATCH):
+            sock.sendto(ca.build_param_ask(10 + n, PARAM_ORDER[n : n + PARAM_BATCH], KEY), addr)
+            raw += read_all(master)
+        got = mavlink.MAVLink(None).parse_buffer(raw) or []
+        assert {m.get_type() for m in got} == {"PARAM_REQUEST_READ"}
+        assert [m.param_id for m in got] == [
+            MAV_PARAM_NAMES[i] for i in PARAM_ORDER if MAV_PARAM_NAMES[i] not in KNOB_PARAMS
+        ]
+        st = fc_status(sock, addr, 100, True)
+        assert st["fc"]["refused"] == 3 and st["fc"]["asks"] == len(MAV_PARAM_NAMES) - 3
     finally:
         proc.kill()
         os.close(master)

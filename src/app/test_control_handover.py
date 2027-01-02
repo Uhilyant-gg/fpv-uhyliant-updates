@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 import camera_agent as ca
+import fc_switches
 import firmware_pin
 import who_flies
 from test_camera_agent import Fc, Obj, Shell, Vault, status_bytes, wait_until
@@ -2268,6 +2269,34 @@ def test_accept_is_refused_until_the_radio_matches_the_drone(tmp_path):
     b.acceptOffer()
     b._read_answers()
     assert b.controlRole == "pilot" and b.enabled
+
+
+@pytest.mark.parametrize("held", [988, 1500])
+def test_a_second_press_accepts_a_drone_whose_knob_this_radio_has_not(tmp_path, held):
+    """Review of 98adfcdf: TUNE on channel 6 at 1300, B's radio sends one value there for ever."""
+    world, (a, *_), (b, _sb, link_b) = pilot_and_reader(tmp_path)
+    params = {"FLTMODE_CH": 8, **{f"RC{n}_OPTION": 0 for n in range(1, 17)}, "RC5_OPTION": 153, "TUNE": 4}
+    flying = [1500, 1500, 1400, 1500, 1900, 1300, 1500, 1500]
+    b._telemetry.telemetry = {
+        **{"armed": True, "rcChannels": flying, "rcHeld": flying, "rcReceived": 8, "provider": "MAVLink"},
+        **{"fcSwitches": fc_switches.ardupilot_switches(params), "fcSwitchesKnown": True, "fcArmNamed": True},
+    }
+    b._actions.channels = [*flying[:5], held, *flying[6:]]
+    a.offerTo(ca.owner_of(b"b" * 32))
+    b._ask_status()
+    b._read_answers()
+    assert b.offerFrom and b.handoverAsk and "(канал 6)" in b.handoverHint
+    b.acceptOffer()
+    b.acceptOffer()  # a double click
+    assert b.handoverAsked and b.controlRole == "reader"
+    assert not [d for d in link_b.sent if d[3] in (1, ca.ACCEPT_KIND)], "asked: no channels, no accept went out"
+    b._asked = (b._asked[0], b._asked[1] - 1.2)
+    b._ask_status()
+    b._read_answers()
+    assert b.handoverAsked, "the same question with the next answer of the camera"
+    b.acceptOffer()
+    b._read_answers()
+    assert b.controlRole == "pilot" and b.enabled and world.agent.pilot == ca.owner_of(b"b" * 32)
 
 
 def test_an_old_disarmed_does_not_hold_the_drone_just_taken(tmp_path):

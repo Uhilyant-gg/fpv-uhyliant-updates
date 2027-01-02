@@ -615,6 +615,8 @@ def _ground_switch(mine, flying, switches) -> str:
         ch = int(item.get("channel", -1))
         if not item.get("ground") or item.get("kind") == "arm" or not 0 <= ch < len(mine):
             continue
+        if item.get("knob") == "only":
+            continue  # never a refusal: _ground_knob asks
         new, old = _place(mine[ch]), _place(flying[ch]) if ch < len(flying or []) else -1
         name = f"Тумблер «{item.get('name')}» (канал {ch + 1})"
         if old > 0 and new != old:
@@ -627,6 +629,24 @@ def _ground_switch(mine, flying, switches) -> str:
                 f"{name} спрацює, щойно ви візьмете дрон: вимкніть його "
                 f"(має бути менше {ARDU_ARM_US[0]}, у вас {mine[ch]:.0f})."
             )
+    return ""
+
+
+def _ground_knob(mine, flying, switches, take) -> str:
+    """The same for an engine's start that only ICE_START_CHAN tells of ("knob"): a radio without that switch holds its
+    channel where it is for ever, so a question and no refusal."""
+    for item in switches or []:
+        ch = int(item.get("channel", -1))
+        if item.get("knob") != "only" or not item.get("ground") or not 0 <= ch < len(mine):
+            continue
+        new, old = _place(mine[ch]), _place(flying[ch]) if ch < len(flying or []) else -1
+        if new != old and max(new, old) > 0:
+            ask = Ask(
+                f"«{item.get('name')}» (канал {ch + 1}): у вас {_at(mine[ch])} ({mine[ch]:.0f}). Двигун може запуститися, "
+                f"щойно ви візьмете дрон. Усе одно {'взяти' if take else 'прийняти'} — натисніть ще раз."
+            )
+            ask.what = frozenset({"engine", (ch, str(item.get("name") or ""))})
+            return ask
     return ""
 
 
@@ -684,7 +704,11 @@ def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle
     no while this radio's switch can be set as the drone holds it, whatever the function is called: no list of dangerous
     ones, the next one would be missing there. Else it asks (Ask), a fall first: a drone nobody may take is the worst."""
     seen = stands(flying, last if kept else None, len(mine))
-    items = {int(s.get("channel", -1)): s for s in switches or [] if isinstance(s, dict)}
+    shown = {int(s.get("channel", -1)): s for s in switches or [] if isinstance(s, dict)}
+    # A knob that only its own parameter tells of ("knob") is no switch: everything below goes as if nobody had named it, and
+    # where it stands apart it is a question, never a refusal. A radio without it holds its channel for ever, and nobody
+    # knows whether it turns anything (Copter from 4.6 has TUNE too, and it does nothing alone).
+    items = {ch: s for ch, s in shown.items() if s.get("knob") != "only"}
     main = {ch: r for ch, r in arm_switches(main_entries(switches)) if ch < len(mine)}
     watch = [
         ch
@@ -740,9 +764,11 @@ def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle
         unknown |= set(arms)
     # A knob the controller does not name (fcUnnamed): a gain would jump. «Прийняти» says nothing of it: as a refusal it would
     # never end for a radio without that knob.
-    knobs = {ch for ch in more["unnamed"] or () if take and ch < len(mine) and ch not in items}
+    knobs = {ch for ch in more["unnamed"] or () if take and ch < len(mine) and ch not in shown}
     knobs = {ch for ch in knobs if mine[ch] >= REAL_US and seen[ch] and abs(mine[ch] - seen[ch]) > MATCH_US}
     unknown |= knobs
+    turned = {ch for ch, s in shown.items() if s.get("knob") and 4 <= ch < len(mine) and ch not in apart}
+    turned = {ch for ch in turned - unknown if mine[ch] >= REAL_US and abs(mine[ch] - seen[ch]) > MATCH_US}
     say = [] if any(seen) else ["Немає даних польотника про канали дрона."]
     what = set() if any(seen) else {"no channels"}  # Ask.what
     jump = False
@@ -763,18 +789,29 @@ def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle
             was = f"{seen[drone_throttle]:.0f}"
             say.append(f"Газ у вас {than}, ніж останній у дрона ({was}): краще спершу виставте такий самий.")
     if not unknown and not apart and not say:
-        return ""
+        if not turned:
+            return ""
+        if not take:
+            ask = Ask(
+                f"{_listed(turned, mine, seen, shown)}. Щойно приймете, діятиме ваше положення: налаштування або двигун "
+                "дрона можуть змінитися. Усе одно прийняти — натисніть ще раз."
+            )
+            ask.what = frozenset({(ch, str(shown[ch].get("name") or "")) for ch in turned})
+            return ask
     if not whole and more["reading"]:
         return "Станція ще читає з дрона, що вмикають ваші тумблери: зачекайте кілька секунд."
     if armed is None:
         say.append("Немає даних польотника: не видно, чи увімкнені мотори.")
         what.add("armed not known")
+    if take:
+        apart = sorted({*apart, *(ch for ch in turned if seen[ch])})
+        unknown |= {ch for ch in turned if not seen[ch]}
     if apart:
-        say.append(f"Тумблери стоять не так, як у дрона, а діятимуть ваші: {_listed(apart, mine, seen, items)}.")
+        say.append(f"Тумблери стоять не так, як у дрона, а діятимуть ваші: {_listed(apart, mine, seen, shown)}.")
     if unknown:
-        say.append(f"Станція не знає всього про тумблери: {_listed(unknown, mine, seen, items)}.")
+        say.append(f"Станція не знає всього про тумблери: {_listed(unknown, mine, seen, shown)}.")
     asked = unknown | set(apart)
-    what |= {(ch, str((items.get(ch) or {}).get("name") or "")) for ch in asked}
+    what |= {(ch, str((shown.get(ch) or {}).get("name") or "")) for ch in asked}
     plain = {ch for ch, item in items.items() if item.get("six") and item["kind"] == "mode" and not item.get("ground")}
     only_mode = asked and asked <= plain and not jump  # the flight modes' channel with no other function on it
     if take and not only_mode:
@@ -788,7 +825,7 @@ def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle
             "Якщо дрон летить, а ваш ARM стоїть не там, мотори зупиняться і він упаде; якщо дрон стоїть, мотори запустяться."
         )
     six = next((ch for ch in asked if (items.get(ch) or {}).get("six")), None)
-    if more["mode"] and asked - set(main) - knobs:
+    if more["mode"] and asked - set(main) - knobs - turned:
         what.add(("mode", more["mode"]))
         say.append(
             f"Зараз режим {more['mode']}: дрон може перейти на режим вашого тумблера"
@@ -796,7 +833,7 @@ def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle
         )
     if not take:
         return " ".join(say) + " Поки що дрон лишається в пілота."
-    if knobs or any(can_be_set(ch, surely=False) or (items.get(ch) or {}).get("slide") for ch in apart):
+    if knobs or turned or any(can_be_set(ch, surely=False) or (items.get(ch) or {}).get("slide") for ch in apart):
         say.append("Якщо ваш тумблер може стати так, спершу поставте його, як у дрона.")
     ask = Ask(" ".join(say) + " Усе одно взяти дрон — натисніть ще раз.")
     ask.gap = abs(mine[throttle] - seen[drone_throttle]) if jump else 0.0
@@ -847,7 +884,8 @@ def handover_why(
     ``received``: how many channels its own receiver gives (rcReceived): on the ground only those are its switches, what the
     last pilot sent over IP is not; in the air every channel of this radio counts (stands(), ``last``: its rcHeld).
     ``grounded``: not known now, but «disarmed» was its last word, under a minute ago; ``reading``: the names are still
-    awaited; ``mode``: the flight mode now. «Забрати» in the air may answer with an Ask: taken by one more press. The answers
+    awaited; ``mode``: the flight mode now. «Забрати» in the air may answer with an Ask: taken by one more press; «Прийняти»
+    only about a knob its own parameter tells of (fc_switches.KNOB_PARAMS). The answers
     as one table: docs/notes/control-fc.md, «WHO MAY TAKE THE DRONE», every row is played in test_handover_table.py."""
     drone_throttle = throttle if drone_throttle is None else drone_throttle
     mine = [float(v) for v in list(mine or [])]
@@ -874,8 +912,10 @@ def handover_why(
             return f"Тумблер ARM (канал {ch + 1}) на вашому пульті увімкнено, а мотори вимкнені: вимкніть його."
     why = _ground_switch(mine, flying, switches)
     if not why and not arm_named:
-        why = _unnamed_arm(mine, flying, switches, whole, take)
+        # The option of a knob's channel may be the very one that was not read: ARM.
+        named = switches and [s for s in switches if s.get("knob") != "only"]
+        why = _unnamed_arm(mine, flying, named, whole, take)
     if not why and not kept and throttle < len(mine) and mine[throttle] >= THROTTLE_LOW_US:
         # INAV's fixed_wing_auto_arm (with MOTORSTOP) arms by the throttle alone, no switch needed; not read, so asked of all.
         why = f"Опустіть газ на пульті (у вас {mine[throttle]:.0f}): деякі дрони вмикають мотори самим газом."
-    return why
+    return why or _ground_knob(mine, flying, switches, take)
