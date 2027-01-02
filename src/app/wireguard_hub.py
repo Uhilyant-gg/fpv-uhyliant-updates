@@ -803,9 +803,31 @@ SCRIPT_VERSION = hashlib.sha256((ELEVATED_SCRIPT + APPLY_SCRIPT).encode("utf-8")
 # so it is set up again (one «Так»).
 COMPATIBLE_VERSIONS = frozenset({SCRIPT_VERSION})
 
+# The hub is one for the whole PC, and a station writes its list whole: a trial station beside the installed one, with its
+# own (empty) book of cameras, took the peer of a flown drone off the tunnel. So a hub that a trial set up says whose it is
+# after the version, «<version>-trial-<its data folder>», where only the elevated setup writes; one without it is the
+# installed station's (whatever version set it up). Each uses only its own; any other is «of another station».
+TRIAL_FOLDER = "FPV-Uhyliant-Trial"  # the data folder of a trial build
+TRIAL_MARK = "-trial-"
+# A station that flies over the hub says so to the PC's other stations (a file in «request», written every heartbeat):
+# a setup from any of them would cut its drone off. Older than FLIGHT_FRESH_S = that station is gone (closed, crashed).
+FLIGHT_SIGN = "flying-"
+FLIGHT_FRESH_S = 15
+FLIGHT_OLD_S = 3600  # … and its file is cleared away
+HUB_GONE_S = 3  # not this station's hub for so long = another one took it
+# A flight that was over the tunnel is taken for one on another way only when its camera answers there and was not heard
+# in the tunnel for so long. Silence alone (a hill) never ends it: its drone would lose its place in the tunnel for good.
+TUNNEL_LEFT_S = 30
+# A drone flown past the tunnel that is not heard there for so long may be on its way into it: its place is made ready.
+OUTSIDE_LOST_S = 5
+LIST_AGAIN_S, LIST_RARE_S = 5, 60  # a list that waited and was not taken by the tunnel's task goes again, ever rarer
+SETUP_ELSEWHERE_TEXT = (
+    "Інша станція цього ПК саме зараз налаштовує WireGuard. Дочекайтеся, поки вона закінчить, і натисніть ще раз."
+)
+
 SERVER_SETUP_TEXT = (
-    "На ПК сервера групи WireGuard ще не налаштовано: там з’явився запит Windows — його треба один раз погодити"
-    " («Так»). Далі дрони цієї станції літатимуть через інтернет самі."
+    "На ПК сервера групи WireGuard ще не налаштовано. Якщо там є запит Windows, погодьте його («Так»), якщо немає —"
+    " натисніть там «Налаштувати WireGuard». Далі дрони цієї станції літатимуть через інтернет самі."
 )
 
 KEY_UNSURE_TEXT = (
@@ -815,6 +837,7 @@ KEY_UNSURE_TEXT = (
 )
 KEY_NEW_TEXT = "Ключ WireGuard цього ПК створено заново: підготуйте кожну камеру цього ПК ще раз."
 
+SYNCHRONIZE, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS = 0x00100000, 5, 183  # Windows' names (PcMark)
 SETUP_ASKS = 60  # s, longer than group_runtime.FLIGHTS_HEARD_S
 SETUP_RESULTS = {
     0: ("ready", "WireGuard налаштовано: дрони з прошивкою Uhiles можуть літати через інтернет."),
@@ -836,6 +859,10 @@ SETUP_RESULTS = {
     19: ("ready", KEY_NEW_TEXT),
     None: ("failed", "Не вдалося налаштувати WireGuard. Спробуйте ще раз."),
 }
+HELD_TEXT = (
+    "Через WireGuard цього ПК зараз летить інша станція (інший користувач Windows), тому зміни цієї станції чекають"
+    " її посадки. Нові дрони поки не підключаться до мережі групи."
+)
 UNSEEN_TEXT = (
     "Windows завершила налаштування WireGuard, але станція не бачить його на цьому ПК. Спробуйте ще раз. Не допоможе —"
     " повідомте розробника."
@@ -844,16 +871,46 @@ UNSEEN_TEXT = (
 
 def kept_text(button) -> str:
     return (
-        "WireGuard на цьому ПК налаштувала станція іншої версії, тому пробна станція його не чіпає. Якщо натиснути"
-        f" «{button}», вона налаштує його для себе, а інша станція втратить мережу групи й сама її вже не відновить."
+        "WireGuard на цьому ПК налаштувала для себе інша станція, тому ця його не чіпає. Якщо натиснути"
+        f" «{button}», ця станція забере його собі, а інша втратить мережу групи та дрони в ній і сама їх уже не"
+        " відновить. Якщо звідти зараз летять — спершу посадіть дрон."
     )
 
 
 def is_trial() -> bool:
-    """A trial build (X.Y.Z-rcN) or «Станція (розробка)»: it lives beside the PC's installed station."""
+    """A trial (a build X.Y.Z-rcN or from the source) or «Станція (розробка)»: it lives beside the PC's installed station."""
     import version
 
-    return bool(version.DEV_STATION) or "-rc" in version.VERSION
+    return bool(version.DEV_STATION) or "-rc" in version.VERSION or bool(trial_mark())
+
+
+def in_tunnel(host) -> bool | None:
+    """Is the drone at this address reached over the hub? None without an address."""
+    try:
+        address = ipaddress.ip_address(str(host or "").split("%", 1)[0])
+    except ValueError:
+        return None
+    return address in NETWORK or address in DIRECT_NET
+
+
+def trial_mark(base=None, env=None) -> str:
+    """What a hub set up by this station says after its version: "" for the installed station and whoever works in its data
+    folder («Станція (розробка)»: one book of cameras), «-trial-…» for a trial or a station started by hand with its data
+    in any other folder than Windows' own for this user: another one for another folder."""
+    if base is None:
+        from app_paths import BASE as base
+    parent = Path(base).parent
+    folder = os.path.normcase(os.path.abspath(parent))
+    if os.path.basename(folder) != os.path.normcase(TRIAL_FOLDER):
+        usual = _known_folder(0x1C, "LOCALAPPDATA", parent, env)
+        if folder == os.path.normcase(os.path.abspath(usual)):
+            return ""
+        try:
+            if os.path.samefile(parent, usual):  # the same folder written another way (a short name, a link)
+                return ""
+        except OSError:
+            pass
+    return TRIAL_MARK + hashlib.sha256(folder.encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
 def _known_folder(csidl, name, default, env) -> Path:
@@ -886,10 +943,76 @@ def _later(work):
     timer.start()
 
 
+class PcMark:
+    """A word between the stations of this PC, other Windows accounts too, that needs no folder: a named object Windows
+    drops by itself with the program that holds it. Not on Windows (no hub there): only within this program."""
+
+    _here: set[str] = set()
+
+    def __init__(self, name):
+        self._name, self._handle, self._lock = "Global\\FPV-Uhyliant-" + name, None, threading.Lock()
+
+    @staticmethod
+    def _api():
+        import ctypes
+        from ctypes import wintypes
+
+        api = ctypes.WinDLL("kernel32", use_last_error=True)
+        api.CreateMutexW.restype = api.OpenMutexW.restype = wintypes.HANDLE
+        api.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+        api.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+        api.CloseHandle.argtypes = [wintypes.HANDLE]
+        return api, ctypes
+
+    def put_up(self) -> bool:
+        """False = another station has it up now (this one's own counts as well)."""
+        with self._lock:
+            if self._handle:
+                return False
+            if sys.platform != "win32":
+                if self._name in self._here:
+                    return False
+                self._here.add(self._name)
+                self._handle = True
+                return True
+            api, ctypes = self._api()
+            handle = api.CreateMutexW(None, False, self._name)
+            taken = ctypes.get_last_error() in (ERROR_ALREADY_EXISTS, ERROR_ACCESS_DENIED)
+            if taken and handle:
+                api.CloseHandle(handle)
+            elif handle:
+                self._handle = handle
+            return not taken  # (Windows refused for another reason: nobody else has it, the station goes on)
+
+    def take_down(self):
+        with self._lock:
+            handle, self._handle = self._handle, None
+            if handle and sys.platform == "win32":
+                self._api()[0].CloseHandle(handle)
+            elif handle:
+                self._here.discard(self._name)
+
+    def held(self) -> bool:
+        return bool(self._handle)
+
+    def up(self) -> bool:
+        """Some station has it up, this one's own counts too."""
+        if sys.platform != "win32":
+            return self._name in self._here
+        api, ctypes = self._api()
+        handle = api.OpenMutexW(SYNCHRONIZE, False, self._name)
+        if handle:
+            api.CloseHandle(handle)
+            return True
+        return ctypes.get_last_error() == ERROR_ACCESS_DENIED  # there, another Windows account's
+
+
 class WindowsHub:
     """WireGuard for Windows as the hub (see the module's text)."""
 
-    def __init__(self, env=None, run=subprocess.run, sleep=time.sleep, clock=time.monotonic, later=_later):
+    def __init__(self, env=None, run=subprocess.run, sleep=time.sleep, clock=time.monotonic, later=_later, mark=None):
+        # Whose hub this station may use: only one that says this.
+        self._own_mark = trial_mark(env=env) if mark is None else mark
         self._data, self._program = program_data(env), program_files(env)
         self._later, self._list_lock = later, threading.Lock()
         base = self._data / "FPV-Uhyliant" / "wireguard"
@@ -897,13 +1020,29 @@ class WindowsHub:
         self._request, self._answers = base / "request", base / "state"
         self._run, self._sleep, self._clock = run, sleep, clock
         self._key = ""
+        # What is said without the folder: a hub closed to another Windows account still tells it that somebody flies, and
+        # a setup under way is seen although it clears the folder first and says whose hub it is last.
+        place = hashlib.sha256(os.path.normcase(os.path.abspath(base)).encode("utf-8", "surrogatepass")).hexdigest()[
+            :16
+        ]
+        self._flight_mark, self._setup_mark = PcMark("flight-" + place), PcMark("setup-" + place)
+        # By the data folder: one running station has it (SingleInstance), and one that crashed in a flight and was
+        # started again never waits for its own sign.
+        from app_paths import BASE
+
+        own = os.path.normcase(os.path.abspath(BASE)).encode("utf-8", "surrogatepass")
+        self._sign = self._request / (FLIGHT_SIGN + hashlib.sha256(own).hexdigest()[:16])
 
     def installed(self) -> bool:
         try:
             there = (self._program / "WireGuard" / "wireguard.exe").is_file() and (self._answers / "hub.pub").is_file()
         except OSError:
             return False  # closed to this Windows account (is_file() raises then): not a hub this station can use
-        return there and not self._set_up_by_older() and self.version() in COMPATIBLE_VERSIONS
+        return there and not self._set_up_by_older() and self._mine(self.version())
+
+    def _mine(self, version) -> bool:
+        """Set up by this very station (trial_mark), by a version whose scripts work as this one's."""
+        return version in {known + self._own_mark for known in COMPATIBLE_VERSIONS}
 
     def version(self) -> str:
         try:
@@ -925,8 +1064,8 @@ class WindowsHub:
             return True
         return False
 
-    def of_another_version(self) -> bool:
-        """A hub is set up on this PC, by a station of a version this one cannot use."""
+    def of_another_station(self) -> bool:
+        """A hub is set up on this PC that this station cannot use: by another station, or by a version too far from it."""
         if self._set_up_by_older():
             return True
         try:
@@ -935,7 +1074,92 @@ class WindowsHub:
             return False
         except OSError:
             return True  # there, and not ours to read
-        return bool(version) and version not in COMPATIBLE_VERSIONS
+        if self._own_mark and version.endswith(self._own_mark):
+            return False  # this trial's own, only from an older version of it
+        return bool(version) and not self._mine(version)
+
+    def needs_a_yes(self) -> bool:
+        """For a released station: the hub here is a trial station's, or another Windows account's that this one may not
+        look at (so whether it is flown is not known either)."""
+        try:
+            os.listdir(self._request)
+        except PermissionError:
+            return True
+        except OSError:
+            pass
+        version = self.version()
+        return TRIAL_MARK in version and not self._mine(version) and not self._set_up_by_older()
+
+    def claim_setup(self) -> bool:
+        """This station sets the hub up now; False = another one of this PC is doing it. Until ``end_setup``."""
+        return self._setup_mark.put_up()
+
+    def end_setup(self):
+        self._setup_mark.take_down()
+
+    def setup_under_way(self) -> bool:
+        return self._setup_mark.up()
+
+    def say_flying(self, flying, since=0.0, tunnel=True):
+        """For the PC's other stations: a drone is flown from here now (said again every second); ``tunnel``: over this
+        hub, ``since`` then."""
+        if flying:
+            self._flight_mark.put_up()
+        else:
+            self._flight_mark.take_down()
+        try:
+            if flying:
+                tmp = self._request / (self._sign.name.replace(FLIGHT_SIGN, "sign-") + ".tmp")
+                tmp.write_text(f"{since!r} {'tunnel' if tunnel else 'other'}", encoding="ascii")
+                os.replace(tmp, self._sign)
+            else:
+                self._sign.unlink(missing_ok=True)
+        except OSError:
+            pass  # held for a moment, or a setup is clearing the folder: the next second says it again
+
+    def own_flight(self) -> float | None:
+        """Since when this station flew over the hub before it crashed a moment ago: its fresh sign is there still."""
+        try:
+            since, way = self._sign.read_text(encoding="ascii").split()
+            fresh = abs(time.time() - self._sign.stat().st_mtime) < FLIGHT_FRESH_S
+            return float(since) if fresh and way == "tunnel" else None
+        except (OSError, ValueError):
+            return None
+
+    def flight_name(self) -> str:
+        """Decides between two flights that began at the very same time (Windows' clock moves in steps)."""
+        return self._sign.name
+
+    def flights(self) -> list[tuple[float, str, bool]]:
+        """The PC's other running stations that fly now: (since when, its sign's name, over this hub?)."""
+        found = []
+        try:
+            signs = [self._request / name for name in os.listdir(self._request) if name.startswith(FLIGHT_SIGN)]
+        except PermissionError:  # closed to this Windows account: only that somebody flies is known
+            return [(0.0, "", True)] if self._flight_mark.up() else []
+        except OSError:
+            return []
+        for sign in signs:
+            if sign == self._sign:
+                continue
+            try:
+                age = abs(time.time() - sign.stat().st_mtime)
+                if age > FLIGHT_OLD_S:
+                    sign.unlink(missing_ok=True)
+                if age >= FLIGHT_FRESH_S:
+                    continue
+            except OSError:
+                continue
+            try:
+                since, way = sign.read_text(encoding="ascii").split()
+                found.append((float(since), sign.name, way == "tunnel"))
+            except (OSError, ValueError):
+                found.append(
+                    (0.0, sign.name, True)
+                )  # there and fresh, only not readable now: taken as a flight over the hub
+        if not found and not self._flight_mark.held() and self._flight_mark.up():
+            found.append((0.0, "", True))  # its sign cannot be written (a full disk), or a setup has just cleared it
+        return found
 
     def wireguard_present(self) -> bool:
         return (self._program / "WireGuard" / "wg.exe").is_file()
@@ -1037,7 +1261,7 @@ class WindowsHub:
         script, apply = folder / "setup.ps1", folder / "apply.ps1"
         script.write_text(ELEVATED_SCRIPT, encoding="utf-8-sig")
         apply.write_text(APPLY_SCRIPT, encoding="utf-8-sig")
-        args = elevated_arguments(script, apply, msi, sid, renew)
+        args = elevated_arguments(script, apply, msi, sid, renew, self._own_mark)
         outer = (
             "$a = $env:FPV_WG_ARGS | ConvertFrom-Json; "
             "try { $p = Start-Process powershell -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList $a; "
@@ -1088,7 +1312,7 @@ def _ps_quote(value) -> str:
     return "'" + "".join(c * 2 if c in PS_QUOTES else c for c in str(value)) + "'"
 
 
-def elevated_arguments(script, apply, msi, sid, renew=False) -> list[str]:
+def elevated_arguments(script, apply, msi, sid, renew=False, mark="") -> list[str]:
     """The administrator's PowerShell is started with a command that itself holds the SHA-256 of both scripts (it is
     not a file a same-user process can swap): it reads setup.ps1 once, checks it, and runs exactly those bytes; the
     script then does the same with apply.ps1 (-ApplySha)."""
@@ -1098,7 +1322,7 @@ def elevated_arguments(script, apply, msi, sid, renew=False) -> list[str]:
         "{ exit 15 }; "
         "$t = [Text.Encoding]::UTF8.GetString($b).TrimStart([char]0xFEFF); "
         f"& ([scriptblock]::Create($t)) -Msi {_ps_quote(msi or '')} -UserSid {_ps_quote(sid)} -Apply {_ps_quote(apply)} "
-        f"-ApplySha {_ps_quote(_sha256_hex(apply))} -Version {_ps_quote(SCRIPT_VERSION)}"
+        f"-ApplySha {_ps_quote(_sha256_hex(apply))} -Version {_ps_quote(SCRIPT_VERSION + mark)}"
         + (" -Renew '1'" if renew else "")
     )
     encoded = base64.b64encode(bootstrap.encode("utf-16-le")).decode("ascii")
@@ -1249,7 +1473,24 @@ class WireGuardHub(QObject):
         # Set by the station: who else of this PC's group flies over this hub ("" nobody, "?" not known yet).
         self.others_fly = lambda: ""
         self._pause = time.sleep
+        # Set by the station: is that flight over the tunnel? None = not known now.
+        self.over_tunnel = lambda: None
+        # Set by the station: does its video go outside the tunnel («Адреса станції», IPv6)?
+        self.video_outside = lambda: False
+        # Set by the station: does its camera answer outside the tunnel just now (heard, not guessed from old checks)?
+        self.heard_outside = lambda: False
+        self._flight_since, self._over_tunnel = None, True  # since when it is flown over this hub (_say_flying)
+        self._tunnel_at = -1e18  # when that flight was last seen to go over the tunnel
+        self._held_for_other = self._told_held = False  # a list waits for the landing of another station of this PC
         self._held = False  # such a list waits for the landing
+        self._outside_at = None  # when that flight was last heard past the tunnel (None: not, or it is over it)
+        # When such a list may be sent again (the tunnel's task did not take it), and the pause after that.
+        self._say_at, self._say_pause = -1e18, LIST_AGAIN_S
+        self._say_list = False  # this flight came back to the tunnel: another account's list may be in it
+        self._own_at, self._was_own = -1e18, None  # when this station's hub was seen last (_watch_owner)
+        self._was_kept = False  # was the hub here another station's at the last heartbeat (_watch_owner)
+        self._sign_up = self._sign_busy = False  # «flying» said to the PC's other stations (_say_flying)
+        self._sign_worker = gui_offload.Worker("wireguard-flight")
         self._waited = ""  # what a setup that was put off for a flight said: true until the landing
         self._key_note = ""  # this PC's key was made anew: said until the station is closed
         self._renew = False  # the setup said the key cannot be relied on: the next press may make a new one
@@ -1352,7 +1593,13 @@ class WireGuardHub(QObject):
     @Property(str, notify=changed)
     def message(self):
         if self._message:
+            if (
+                self._state != "installing" and self._kept()
+            ):  # the press beside it is a yes: never without whose hub it is
+                return f"{self._message} {kept_text('Налаштувати WireGuard')}"
             return self._message
+        if self.state == "ready" and self._held_for_other:
+            return HELD_TEXT
         if self.state == "ready" and (self._key_note or self._net_note):
             return self._key_note or self._net_note
         return {
@@ -1540,8 +1787,79 @@ class WireGuardHub(QObject):
             return ""
 
     def _in_use(self) -> bool:
-        """A drone of this PC or of another one of the group is flown: the tunnel is not built anew."""
-        return bool(self.flying()) or bool(self.others_fly())
+        """A drone of this PC (of any of its stations) or of another one of the group is flown: the tunnel is not built
+        anew."""
+        return bool(self.flying()) or bool(self.others_fly()) or self._flown_by_another()
+
+    def _flown_by_another(self) -> bool:
+        return bool(getattr(self._backend, "flights", list)())
+
+    def _setup_elsewhere(self) -> bool:
+        return not self._busy and bool(getattr(self._backend, "setup_under_way", lambda: False)())
+
+    def _must_yield(self) -> bool:
+        """Another station of this PC flies over this hub and this one does not, or began later: no list goes now. Who
+        flew first is never held back by who came after."""
+        own = self._flight_since
+        name = getattr(self._backend, "flight_name", str)()
+        return any(
+            tunnel and (own is None or (since, sign) < (own, name))
+            for since, sign, tunnel in getattr(self._backend, "flights", list)()
+        )
+
+    def _say_flying(self):
+        """Every heartbeat of a flight over this PC's hub: the sign for the other stations of this PC; taken off after it.
+        On a thread of its own: a disk that is slow for a moment never holds the picture."""
+        say = getattr(self._backend, "say_flying", None)
+        if say is None or self._sign_busy:
+            return
+        member = self.others_fly() not in ("", "?")
+        # A moment's miss of the hub (a file held by an antivirus) never ends the flight's sign, nor its first place.
+        hub = self._backend.installed() or (self._sign_up and not self._lost_hub())
+        flown = (member or bool(self.flying())) and hub
+        if not flown:
+            self._flight_since, self._over_tunnel, self._tunnel_at = None, True, -1e18
+            self._outside_at = None
+            if not self._sign_up:
+                return
+        else:
+            way = True if member else self.over_tunnel()
+            outside = not way and self.heard_outside()
+            if outside:
+                self._outside_at = self._clock()
+            elif not way and not self._over_tunnel and self._outside_at is not None:
+                # An answer in the tunnel cannot come first: another account's list may have taken the camera out of it.
+                way = self._clock() - self._outside_at >= OUTSIDE_LOST_S or way
+            if way:
+                self._outside_at = None
+                if not self._over_tunnel:  # a new need: at once, whatever an earlier refused list waits for
+                    self._say_list, self._say_at, self._say_pause = True, -1e18, LIST_AGAIN_S
+                self._over_tunnel, self._tunnel_at = True, self._clock()
+            elif self._tunnel_at > -1e17:
+                if self._clock() - self._tunnel_at >= TUNNEL_LEFT_S and outside:
+                    self._over_tunnel = False
+            elif way is False or self.video_outside():
+                self._over_tunnel = False  # never heard in the tunnel in this flight, and its video does not need it
+            if not self._over_tunnel:
+                self._flight_since = None  # on another way now: first over the hub is who flies over it
+            elif self._flight_since is None:
+                self._flight_since = getattr(self._backend, "own_flight", lambda: None)() or time.time()
+        since, tunnel = self._flight_since or 0.0, self._over_tunnel
+        self._sign_up, self._sign_busy = flown, True
+
+        def work():
+            try:
+                say(flown, since, tunnel)
+            finally:
+                self._sign_busy = False
+
+        def gave_up():
+            self._sign_busy = False  # a write that hangs: the next one goes from a new thread
+
+        if self._run_async:
+            self._sign_worker.submit(work, gave_up)
+        else:
+            work()
 
     def _setup_must_wait(self) -> str:
         """Why the setup may not run now ("" = it may): it builds the tunnel anew. Right after the station's start it is
@@ -1558,18 +1876,27 @@ class WireGuardHub(QObject):
             return (
                 f"Зараз летить {who}, а налаштування WireGuard на мить обриває зв’язок. Після посадки натисніть ще раз."
             )
+        if self._flown_by_another():
+            return (
+                "Зараз летить дрон іншої станції цього ПК, а налаштування WireGuard може обірвати зв’язок із ним. Після посадки"
+                " натисніть ще раз."
+            )
         if self.flying():
             return "Налаштування WireGuard на мить обриває зв’язок. Після посадки натисніть ще раз."
         return ""
 
     def _send(self, text) -> tuple[bool, str]:
-        """Every list goes to the tunnel through here (the caller holds the lock). One that would change the tunnel's
-        own addresses makes Windows build the tunnel anew, seconds without any link: never while a drone is flown, by
-        this PC or by another one of the group over this hub;
-        it is sent after the landing (directTick)."""
+        """Every list goes to the tunnel through here (the caller holds the lock). A list is whole, so while another
+        station of this PC flies over this hub (one in another Windows account) none is sent: its drone is not in ours.
+        One that would change the tunnel's own addresses makes Windows build the tunnel anew, seconds without any link:
+        never while a drone is flown, by this PC or by another one of the group over this hub. Both go later
+        (directTick): the first when that station has landed, the second when nobody flies."""
         if not self._backend.installed():
-            return False, "not set up"  # none, or the hub of a station of another version: its list is not ours
+            return False, "not set up"  # none, or another station's hub: its list is not ours
         now = getattr(self._backend, "mark", lambda: "")()
+        if self._must_yield():
+            self._held_for_other = True
+            return False, "in flight"
         if now and request_mark(text) != now and self._in_use():
             self._held = True
             return False, "in flight"
@@ -1642,10 +1969,34 @@ class WireGuardHub(QObject):
         return self._ways.get(camera_id, "")
 
     def camera_host(self, camera_id) -> str:
-        """Where the camera is talked to over WireGuard now."""
-        if self.way_of(camera_id) == "direct":
-            return self.direct_of(camera_id)
-        return self.address_of(camera_id)
+        """Where the camera is talked to over WireGuard now. "" while the tunnel here is another station's: the same
+        address there may be another drone, one that is flown."""
+        host = self.direct_of(camera_id) if self.way_of(camera_id) == "direct" else self.address_of(camera_id)
+        return "" if host and self._lost_hub() and self._kept() else host
+
+    def _lost_hub(self) -> bool:
+        """Not only for a moment (a file held by an antivirus): a flown camera's address never blinks."""
+        return self._clock() - self._own_at >= HUB_GONE_S
+
+    def _watch_owner(self):
+        """Every heartbeat: another station set the hub up for itself (or gave it back) — nothing else would say so."""
+        if self._backend is None or self._state == "installing":
+            return
+        if self._held_for_other != self._told_held:
+            self._told_held = self._held_for_other
+            self.changed.emit()
+        own = self._backend.installed()
+        if own:
+            self._own_at = self._clock()
+        kept = not own and self._kept()
+        if kept != self._was_kept:
+            self._was_kept = kept
+            if not self._was_own:  # a PC without a hub of ours: another station has just set one up, or took it away
+                self.changed.emit()
+        if own != self._was_own and (own or self._lost_hub()):
+            told, self._was_own = self._was_own is not None, own
+            if told:
+                self.changed.emit()
 
     def own_address_for(self, camera_id) -> str:
         """This station's own address on the same network: where that camera sends its video."""
@@ -1717,14 +2068,17 @@ class WireGuardHub(QObject):
     def directTick(self):
         """Every second, nearly always nothing: a look into the mailbox when one is due (direct_tunnels' pace)."""
         self.waysTick()
-        if self._waited and not self._in_use():
+        if self._waited and not self._in_use() and not self._setup_elsewhere():
             if self._message == self._waited:
                 self._message = ""
             self._waited = ""
             self.changed.emit()
         if self._direct_busy or self._backend is None or self._state == "installing":
             return
-        again = self._held and not self._in_use()  # a list that waited for the landing
+        # A list that waited: for a landing, or only for another station of this PC.
+        again = (self._held and not self._in_use()) or (
+            (self._held_for_other or (self._say_list and self._clock() >= self._say_at)) and not self._must_yield()
+        )
         if not again and not self._direct.due():
             return
         if not self._backend.installed():
@@ -1734,8 +2088,13 @@ class WireGuardHub(QObject):
         def work():
             try:
                 if again:
-                    self._held = False
-                    self._apply()
+                    self._held = self._held_for_other = False
+                    self._say_list, self._say_at = True, self._clock() + self._say_pause
+                    self._say_pause = min(2 * self._say_pause, LIST_RARE_S)
+                    taken, why = self._apply()
+                    self._say_list = not taken and why != "in flight"  # («in flight» waits by its own flag)
+                    if not self._say_list:
+                        self._say_at, self._say_pause = -1e18, LIST_AGAIN_S
                 if self._direct.due():
                     moved = self._direct.tick()
                     self._knock_hub()
@@ -1917,9 +2276,14 @@ class WireGuardHub(QObject):
         return False
 
     def _kept(self) -> bool:
-        """The hub here belongs to a station of another version and this one is a trial: never set up anew without
-        the person's own yes (it would take the network from the installed station; coordinator, 2026-12-28)."""
-        return self._trial and bool(getattr(self._backend, "of_another_version", lambda: False)())
+        """The hub here belongs to another station, and this one is a trial or the hub is a trial's (or closed to this
+        Windows account): never set up anew
+        without the person's own yes (it takes the network and the drones from that station; coordinator, 2026-12-28).
+        Not between released versions: there the newer one goes on from the older one by itself."""
+        backend = self._backend
+        if self._trial:
+            return bool(getattr(backend, "of_another_station", lambda: False)())
+        return bool(getattr(backend, "needs_a_yes", lambda: False)())
 
     def agree(self, shown):
         """«Спробувати ще» pressed under the text ``shown``: a yes only when that text said whose hub it is. It is for
@@ -1929,6 +2293,16 @@ class WireGuardHub(QObject):
     @Property(bool, notify=changed)
     def kept(self):
         return self.state != "ready" and self._kept()
+
+    @Slot(str, result=bool)
+    def setUp(self, shown):
+        """«Налаштувати WireGuard» pressed under the text ``shown``. The hub of another station is taken only when that
+        text said so: it may have been set up after the text was drawn. Refused = the true text is shown now."""
+        if self._kept() and kept_text("Налаштувати WireGuard") not in str(shown):
+            self.changed.emit()
+            return False
+        self.install()
+        return True
 
     @Slot()
     def setUpAlone(self):
@@ -2159,12 +2533,13 @@ class WireGuardHub(QObject):
         """One «Так» from Windows: WireGuard for Windows (signed by WireGuard LLC) and the hub."""
         if self._busy or self._backend is None:
             return
+        allowed = self._kept()  # asked before the press (setUp, agree); a hub set up since then was not
         self._busy, self._waited = True, ""
         self._state, self._message = "installing", "Завантажую WireGuard з офіційного сайту…"
         self.changed.emit()
 
         def work():
-            target = None
+            target, claimed = None, False
             try:
                 if not self._backend.wireguard_present():
                     target = Path(tempfile.gettempdir()) / f"FPV-Uhyliant-wireguard-{WG_VERSION}.msi"
@@ -2176,7 +2551,12 @@ class WireGuardHub(QObject):
                     if not self._verify(target):
                         self._done.emit("failed", "Файл не підписаний WireGuard — його не запущено.")
                         return
-                wait = self._setup_must_wait()
+                claimed = getattr(self._backend, "claim_setup", lambda: True)()
+                wait = self._setup_must_wait() if claimed else SETUP_ELSEWHERE_TEXT
+                if not wait and self._kept() and not allowed:
+                    self._told_kept = True
+                    self._done.emit("waits", "")  # another station's by now: whose it is stands beside the button
+                    return
                 if wait:
                     # Nothing was touched: a hub that worked goes on working, and the station may start it again itself.
                     self._done.emit("waits", wait)
@@ -2208,6 +2588,8 @@ class WireGuardHub(QObject):
                 job_faults.note("wireguard-setup", error)
                 self._done.emit(*SETUP_RESULTS[None])
             finally:
+                if claimed:
+                    getattr(self._backend, "end_setup", lambda: None)()
                 if target is not None:
                     Path(target).unlink(missing_ok=True)
 
@@ -2378,6 +2760,8 @@ class WireGuardHub(QObject):
         self._mapped = None
         if not mapped or opener is None:
             return False
+        if getattr(self._backend, "of_another_station", lambda: False)() or self._flown_by_another():
+            return False  # one hub, one port: the other station's drones come through it (it runs out by itself)
         try:
             outside = int(mapped.get("externalPort") or PORT)
             if outside == PORT:
@@ -2776,6 +3160,8 @@ class WireGuardHub(QObject):
         """One small packet to each camera through the tunnel: the hub's cameras at their hub addresses (the hub only:
         a member's are on the group server PC's hub, which sends them) and, on every station, its own direct cameras
         at their direct addresses. Nothing answers it; uhwg counts the bytes received from each station."""
+        self._watch_owner()
+        self._say_flying()
         targets = []
         if not self._member() and self.ready():
             targets = [

@@ -65,11 +65,21 @@ Popup {
  // «Авто» (the station picks the way, ↑↓ is its order) or «Вручну» (one chosen way): the same switch as the backend's.
  readonly property bool autoKnown: ours && typeof connectionsRuntime.autoFor === "function"
  readonly property bool autoOn: autoKnown && (connectionsRuntime.statuses, connectionsRuntime.selected, connectionsRuntime.autoFor(deviceId))
- function setAutoMode(on) { if (autoKnown && on !== autoOn) connectionsRuntime.setAuto(deviceId, on) }
+ function setAutoMode(on) { if (on) hubDrop(); if (autoKnown && on !== autoOn) connectionsRuntime.setAuto(deviceId, on) }
  readonly property bool hubKnown: typeof wireguardHub !== "undefined" && wireguardHub !== null
  // The pilot's choice, as on the home card's chips (never automatic).
  function choose(kind) {
-  if (kind === "cloud" && hubKnown && wireguardHub.state === "absent" && wireguardHub.canInstall) wireguardHub.setUpAlone()
+  hubDrop()  // another choice: the camera does not go over when a setup ends
+  if (kind === "cloud" && hubKnown && wireguardHub.state === "installing") { hubWait(); return }
+  if (kind === "cloud" && hubKnown && hubOff() && wireguardHub.canInstall) {
+   // Another station's hub: whose it is and what the press takes from it is said first. The only way back to the
+   // tunnel for a station without a group.
+   if (wireguardHub.kept === true) { confirmHub = true; return }
+   hubWait()
+   wireguardHub.setUpAlone()
+   if (wireguardHub.state !== "installing") hubMoved()
+   return
+  }
   // «Адреса станції» not known yet: the station finds the PC's public address and opens the router's port itself.
   if (kind === "static" && (links.static || {}).state === "unconfigured") connectionsRuntime.bindThisNetwork(deviceId)
   connectionsRuntime.select(deviceId, kind)
@@ -90,6 +100,33 @@ Popup {
  }
  // A network marked «не працює» is never taken without an explicit «Так».
  property string confirmBroken: ""
+ property bool confirmHub: false
+ // The camera that goes over to WireGuard once the setup is done: never before, it would be left on a dead network.
+ property string hubFor: ""
+ // The person's choices up to the press: one more since then (on the home card too) = that later choice stays.
+ property int hubPicks: 0
+ function picksOf(id) { return typeof connectionsRuntime.picksFor === "function" ? connectionsRuntime.picksFor(id) : 0 }
+ function hubWait() { hubFor = deviceId; hubPicks = picksOf(deviceId) }
+ function hubDrop() { if (hubFor === deviceId) hubFor = ""; confirmHub = false }
+ property bool hubTried: false  // a setup begun here came to nothing
+ // Nothing here to fly over: also after a failed try, else there is no second one.
+ function hubOff() { return wireguardHub.state === "absent" || (wireguardHub.state === "failed" && (wireguardHub.kept === true || hubTried)) }
+ function hubMoved() {
+  if (hubFor === "" || wireguardHub.state === "installing") return
+  var id = hubFor
+  hubFor = ""
+  if (wireguardHub.state !== "ready" && wireguardHub.state !== "joining") {
+   hubTried = true
+   if (id === deviceId) confirmHub = true  // the card says why, its button tries again
+   return
+  }
+  confirmHub = false
+  // A flight opened since the press: its video is never sent another way by a setup that ended.
+  if (typeof account !== "undefined" && account && account.inFlight) return
+  if (picksOf(id) !== hubPicks) return
+  connectionsRuntime.select(id, "cloud")
+ }
+ Connections { target: root.hubKnown ? wireguardHub : null; function onChanged() { root.hubMoved() } }
  function pick(kind) {
   if (!allowedKind(kind)) { confirmAllow = kind; return }
   if (linkMark(kind) === "bad" && links.chosen !== kind) { confirmBroken = kind; return }
@@ -108,7 +145,7 @@ Popup {
  function canChoose(kind) {
   var link = links[kind] || {}
   if (link.state === "unsupported" || link.blocked === true) return false
-  if (kind === "cloud" && link.state === "unconfigured") return hubKnown && wireguardHub.state === "absent" && wireguardHub.canInstall && wireguardHub.kept !== true
+  if (kind === "cloud" && link.state === "unconfigured") return hubKnown && hubOff() && wireguardHub.canInstall
   if (kind === "static") return true  // not known yet: the station determines it on the press
   return link.state !== "unconfigured"
  }
@@ -172,7 +209,7 @@ Popup {
   confirmReboot = false
   confirmArchive = false
   confirmStock = false  // asked for another camera
-  confirmAllow = ""; confirmBroken = ""
+  confirmAllow = ""; confirmBroken = ""; confirmHub = false
   openKinds = []
   focusedKind = ""
   open()
@@ -612,6 +649,23 @@ Popup {
      spacing: 6
      WindowButton { objectName: "cameraBrokenYes"; text: "Так, вибрати"; onClicked: { var k = root.confirmBroken; root.confirmBroken = ""; root.choose(k) } }
      WindowButton { objectName: "cameraBrokenNo"; text: "Скасувати"; primary: true; onClicked: root.confirmBroken = "" }
+     Item { Layout.fillWidth: true }
+    }
+   }
+   VerdictCard {
+    id: hubAsk
+    objectName: "cameraHubAsk"
+    visible: root.confirmHub
+    level: "warn"
+    title: (root.hubKnown && String(wireguardHub.message || "")) || "WireGuard на цьому ПК ще не налаштовано."
+    RowLayout {
+     spacing: 6
+     WindowButton {
+      objectName: "cameraHubYes"; text: "Налаштувати WireGuard"
+      enabled: root.hubFor === ""
+      onClicked: { root.hubWait(); if (!wireguardHub.setUp(hubAsk.title)) root.hubFor = "" }
+     }
+     WindowButton { objectName: "cameraHubNo"; text: "Скасувати"; primary: true; onClicked: root.hubDrop() }
      Item { Layout.fillWidth: true }
     }
    }

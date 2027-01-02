@@ -34,6 +34,25 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   camera that restarted with a new address (LAN DHCP, «Адреса станції» behind Starlink) — the owner's «fast return»;
   inside the tunnel the only other senders are group members, who may take control anyway. A real cure = signed
   video (firmware), not built.
+- ONE HUB, SEVERAL STATIONS OF ONE PC (review of #1076, 2026-12-31; NOT released, tests only, no real tunnel): the SYSTEM task takes a
+  station's list whole, so a trial with its own (empty) camera book took a flown drone's peer off the installed station's hub about 5 s
+  after its start. Now a hub set up by a trial says so in `state\version.txt`: «<SCRIPT_VERSION>-trial-<hash of its data folder>»
+  (`wireguard_hub.trial_mark`), and a station uses only the hub with its own mark. The installed station's version stays bare, so
+  its hubs, older ones too, work on without a new «Так»; SCRIPT_VERSION is unchanged. A trial beside it has no WireGuard until
+  «Налаштувати WireGuard» is pressed there (then the installed one loses the hub until it is set up again from it). A hub that a trial
+  up to rc10 set up has no mark: it counts as the installed station's, the new trial asks again. All released stations of a PC (two
+  Windows accounts) have one mark.
+  A station started by hand with another LOCALAPPDATA is marked like a trial. Over a trial's hub, or one closed to its Windows account,
+  the installed station too sets up only after a press (`kept`); over an older released one's by itself, as before. A station that
+  flies over the hub writes `request\flying-<hash of its data folder>` every heartbeat (fresh for 15 s): a setup from any other station
+  of the PC waits for its landing. A flight over the tunnel (not over the LAN) also holds the lists of a station in another Windows
+  account (same mark, other book), said in `message`; who flew first over the hub is never held, and a list held only for the other
+  station goes as soon as that one landed. A station whose hub was taken shows it within about 3 s, does not close the port and does not talk to its cameras at their
+  tunnel addresses (10.47/16, 10.64/12: maybe another's drone). KNOWN LIMITS: 2.1.54 and older write no sign (the text says to land
+  first); a camera opened but silent from the start counts as a flight over the tunnel, so it holds the
+  other account's lists until its view is closed; with nobody flying, a station of another account that starts
+  still replaces the list, and the first one's goes again only when something in it changes (as on main before; idea: send it when a
+  flight over the tunnel begins); a flight opened while Windows already asks «Так» for another station's setup is cut (the scripts would have to change).
 - «ПОЗИЦІЯ» AND «ПОЛОЖЕННЯ АНТЕНИ» (owner 2.1.31; NOT released): header = starlink_dish.position_state (coordinates and
   their PositionSource: 4/8 GPS, 5 Starlink satellites; σ>30 m «приблизна»), never the dish's GPS fix. The dish says its
   azimuth in −180…180° (now 0…360: negative read «—» while the heading came from it) and roll ≈±180° facing up (now its

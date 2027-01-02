@@ -269,6 +269,7 @@ class ConnectionsRuntime(QObject):
         self._restart_timer.setInterval(1000)
         self._restart_timer.timeout.connect(self._look_at_restarts)
         self._agent_path: dict[str, tuple[str, float]] = {}  # device -> (host the agent answered on, time.monotonic())
+        self._agent_answered: dict[str, tuple[str, float]] = {}  # … and where it answered (heard_outside)
         self._knocks = camera_journal.Knocks(clock=clock)  # our camera's SSH port knocked only when its agent is silent
         self.video_paused = (
             lambda device_id: False
@@ -279,6 +280,7 @@ class ConnectionsRuntime(QObject):
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self.refresh)
         # «Авто» (link_auto): per camera, ON unless the pilot clicked a chip; the video path is picked by itself.
+        self._picks = {}  # camera -> a person's choices of its network in this run
         self._auto_store = link_auto.AutoStore.beside(store)
         self._adapters: list = []
         self._adapters_at = None
@@ -550,11 +552,37 @@ class ConnectionsRuntime(QObject):
                     return host
         return ""
 
+    def over_tunnel(self, device_id) -> bool | None:
+        """Does the video or the control of this camera go over the WireGuard tunnel now? None = not known. The control
+        may be on a quicker LAN path while the video stays where the pilot put it."""
+        from wireguard_hub import in_tunnel
+
+        if self._selected.get(device_id) == "cloud":
+            return True
+        return in_tunnel(self.control_host(device_id))
+
+    def video_outside(self, device_id) -> bool:
+        """The chosen way of the video goes past the tunnel and the local network: «Адреса станції», IPv6."""
+        return self._selected.get(device_id) in ("static", "starlink")
+
+    def heard_outside(self, device_id) -> bool:
+        """The camera's agent answers now past the tunnel, and the video is not sent into it. Only a fresh answer counts:
+        the checks of the other ways are minutes old in flight."""
+        from wireguard_hub import in_tunnel
+
+        host, at = self._agent_answered.get(device_id, ("", -1e9))
+        fresh = bool(host) and time.monotonic() - at <= AGENT_PATH_FRESH_S
+        return fresh and self._selected.get(device_id) != "cloud" and not in_tunnel(host)
+
     # --- the camera's agent finds its way (owner 2026-12-11, «камера сама знаходить станцію») ---------------------
     def note_agent_path(self, device_id, host):
         """camera_agent: its agent answered (or was moved) on this path."""
         if device_id and host:
-            self._agent_path[device_id] = (str(host), time.monotonic())
+            now = time.monotonic()
+            # The first word of a path may be only the camera's call from it; the next ones are answers to this station.
+            if self._agent_path.get(device_id, ("", 0))[0] == str(host):
+                self._agent_answered[device_id] = (str(host), now)
+            self._agent_path[device_id] = (str(host), now)
 
     def device_at(self, host) -> str:
         """The saved camera at this address, by every way the station knows to it, else "" (an archived one never). What
@@ -699,6 +727,7 @@ class ConnectionsRuntime(QObject):
         """The pilot clicked a chip: that kind, and «Авто» goes off for this camera (setAuto turns it back on)."""
         if kind not in cp.TYPES or device_id not in self._statuses:
             return False
+        self._picks[device_id] = self._picks.get(device_id, 0) + 1
         self._auto_store.set(device_id, False)
         return self._switch_to(device_id, kind, "manual", "manual")
 
@@ -749,8 +778,14 @@ class ConnectionsRuntime(QObject):
     def autoFor(self, device_id):
         return self._auto_store.on(device_id)
 
+    @Slot(str, result=int)
+    def picksFor(self, device_id):
+        """How many times a person chose this camera's network or «Авто»: what the station changes itself is not in it."""
+        return self._picks.get(device_id, 0)
+
     @Slot(str, bool)
     def setAuto(self, device_id, on):
+        self._picks[device_id] = self._picks.get(device_id, 0) + 1
         if self._auto_store.set(device_id, bool(on)):
             self._auto_state.pop(device_id, None)  # a fresh look: no hysteresis carried from before
             self.changed.emit()
@@ -1372,7 +1407,7 @@ class ConnectionsRuntime(QObject):
             return "підключаюся до хаба групи"
         if state != "ready":
             if getattr(self._wireguard, "kept", False) is True:
-                return "на цьому ПК його налаштувала станція іншої версії, пробна станція його не чіпає"
+                return "на цьому ПК його налаштувала для себе інша станція"
             return "не налаштовано"
         return "камеру ще не підготовлено"
 

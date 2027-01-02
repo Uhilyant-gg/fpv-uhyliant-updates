@@ -242,6 +242,21 @@ def test_stale_probe_result_is_ignored(runtime):
     assert runtime.statuses["c1"]["static"]["state"] != "available"
 
 
+def test_only_a_persons_choice_of_a_network_is_counted(runtime):
+    runtime.setAuto("c1", False)
+    before = runtime.picksFor("c1")
+    runtime._selected.clear()
+    runtime._probe("c1", "local", force=True)
+    assert runtime.selected.get("c1") == "local", "the station took the first network that answers"
+    runtime._switch_to("c1", "starlink", "auto", "better")
+    assert runtime.picksFor("c1") == before
+    runtime.select("c1", "local")
+    runtime.select("c1", "local")
+    runtime.setAuto("c1", True)
+    assert runtime.picksFor("c1") == before + 3
+    assert not runtime.select("c1", "radio") and runtime.picksFor("c1") == before + 3
+
+
 def test_unknown_camera_or_type_is_rejected(runtime):
     assert not runtime.select("nope", "local")
     assert not runtime.select("c1", "radio")
@@ -912,6 +927,40 @@ def test_without_the_relay_the_player_gets_the_push_port(push_runtime, tmp_path)
     rt.push_url_for({"id": "c1"})
     assert "m=video 5600 RTP/AVP" in (tmp_path / "sdp" / "push-c1.sdp").read_text()
     assert rt.relay_window("c1") is None
+
+
+def test_a_flight_is_over_the_tunnel_by_its_video_or_its_control(runtime, monkeypatch):
+    assert runtime.over_tunnel("c1") is None, "nothing checked yet"
+    runtime.refresh()
+    assert runtime.over_tunnel("c1") is False
+    monkeypatch.setitem(runtime._selected, "c1", "cloud")  # the agent went over to the quicker LAN, the video did not
+    assert runtime.control_host("c1") == "192.168.1.10" and runtime.over_tunnel("c1") is True
+    monkeypatch.setitem(runtime._selected, "c1", "local")
+    monkeypatch.setattr(runtime, "control_host", lambda device_id: "10.64.3.4")
+    assert runtime.over_tunnel("c1") is True
+    outside = {}
+    for kind in ("local", "cloud", "static", "starlink"):
+        monkeypatch.setitem(runtime._selected, "c1", kind)
+        outside[kind] = runtime.video_outside("c1")
+    assert outside == {"local": False, "cloud": False, "static": True, "starlink": True}
+
+
+def test_only_a_fresh_answer_says_that_a_camera_is_heard_outside_the_tunnel(runtime, monkeypatch):
+    runtime.refresh()
+    monkeypatch.setitem(runtime._selected, "c1", "local")
+    assert runtime.over_tunnel("c1") is False and not runtime.heard_outside("c1"), "a check is no answer"
+    runtime.note_agent_path("c1", "192.168.1.10")
+    assert not runtime.heard_outside("c1"), "the camera's call alone may come over a way that carries no commands"
+    runtime.note_agent_path("c1", "192.168.1.10")
+    assert runtime.heard_outside("c1")
+    monkeypatch.setitem(runtime._selected, "c1", "cloud")
+    assert not runtime.heard_outside("c1"), "its video is in the tunnel"
+    monkeypatch.setitem(runtime._selected, "c1", "local")
+    for _ in range(2):
+        runtime.note_agent_path("c1", "10.64.3.4")
+    assert not runtime.heard_outside("c1")
+    monkeypatch.setitem(runtime._agent_answered, "c1", ("192.168.1.10", -1e9))
+    assert not runtime.heard_outside("c1")
 
 
 def test_control_host_reaches_the_camera_by_any_working_way(runtime):

@@ -519,6 +519,10 @@ def test_the_client_looks_where_the_trial_station_writes(monkeypatch, tmp_path):
     assert trial_ctl.mark_file() == Path(env["LOCALAPPDATA"]) / "FPV-Uhyliant" / trial_server.FILE
     first = dict(env)
     trial_main.own_folder(env)  # the station restarted itself
+    import wireguard_hub
+
+    # … and by that very folder the PC's WireGuard hub tells a trial from the installed station
+    assert wireguard_hub.trial_mark(Path(env["LOCALAPPDATA"]) / "FPV-Uhyliant").startswith("-trial-")
     assert env == first
     monkeypatch.setenv("LOCALAPPDATA", env["LOCALAPPDATA"])  # a shell that inherited it
     assert trial_ctl.mark_file() == Path(first["LOCALAPPDATA"]) / "FPV-Uhyliant" / trial_server.FILE

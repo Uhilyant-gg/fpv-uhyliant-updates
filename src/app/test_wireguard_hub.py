@@ -51,6 +51,7 @@ class FakeBackend:
 
 def hub(tmp_path, backend=None, member=False, reach=None, **kw):
     reach = reach or (lambda: {"state": "upnp", "ok": True, "endpoints": ["203.0.113.5:51847", "192.168.1.10:51847"]})
+    kw.setdefault("trial", False)  # (the tests' own data folder is not Windows' one: a trial by itself)
     return wh.WireGuardHub(
         peers_path=tmp_path / "wg-peers.json",
         backend=backend if backend is not None else FakeBackend(),
@@ -1458,7 +1459,7 @@ class OthersHub(FakeBackend):
     def __init__(self):
         super().__init__(installed=False)
 
-    def of_another_version(self):
+    def of_another_station(self):
         return not self._installed
 
     def wireguard_present(self):
@@ -1471,7 +1472,7 @@ def test_a_trial_station_sets_up_anothers_hub_only_after_a_told_yes(tmp_path):
     runtime.setUpAlone()  # a camera flashed, a way chosen, a member that asks for a place
     runtime.agree("Немає зв’язку з хмарою.")  # «Спробувати ще» of something else: nothing was told there
     assert not runtime.ensure_ready(sleep=lambda s: None) and backend.setups == []
-    assert "іншої версії" in runtime.why_not_ready() and "«Спробувати ще»" in runtime.why_not_ready()
+    assert "інша станція" in runtime.why_not_ready() and "«Спробувати ще»" in runtime.why_not_ready()
     assert "«Налаштувати WireGuard»" in runtime.message
     assert not runtime.ensure_ready(sleep=lambda s: None) and backend.setups == [], "tried again by itself: still no"
     runtime.agree(runtime.why_not_ready())
@@ -1500,29 +1501,29 @@ def test_no_station_writes_its_list_to_a_hub_that_is_not_its_own(tmp_path):
 def test_whose_hub_this_pc_has(tmp_path):
     base = tmp_path / "FPV-Uhyliant" / "wireguard"
     backend = wh.WindowsHub(env={"ProgramData": str(tmp_path), "ProgramFiles": str(tmp_path)})
-    assert not backend.of_another_version(), "no hub at all"
+    assert not backend.of_another_station(), "no hub at all"
     for name in ("request", "state"):
         (base / name).mkdir(parents=True)
     (base / "request" / "version.txt").write_text("af9abfb69be3e47e\n")  # as 2.1.53 leaves it
-    assert backend.of_another_version() and not backend.installed()
+    assert backend.of_another_station() and not backend.installed()
     wireguard = tmp_path / "WireGuard"
     wireguard.mkdir()
     (wireguard / "wireguard.exe").write_text("")
     (base / "state" / "hub.pub").write_text(HUB)
     (base / "state" / "version.txt").write_text(wh.SCRIPT_VERSION)
     # 2.1.53 set it up again after this one: it writes only «request» and leaves «state»
-    assert backend.of_another_version() and not backend.installed()
+    assert backend.of_another_station() and not backend.installed()
     (base / "request" / "version.txt").unlink()  # this one's setup clears «request»
-    assert backend.installed() and not backend.of_another_version()
+    assert backend.installed() and not backend.of_another_station()
     # its setup stopped on this one's list («bad line», exit 12): no version.txt, but its task is in place already
     for name in ("hub.pub", "state.txt"):
         (base / "request" / name).write_text(HUB)
-        assert backend.of_another_version() and not backend.installed(), name
+        assert backend.of_another_station() and not backend.installed(), name
         (base / "request" / name).unlink()
     (base / "request" / "peers.txt").write_text("")  # the only file of this station's there
     assert backend.installed()
     (base / "state" / "version.txt").write_text("d016cbe16dbb658d")
-    assert backend.of_another_version() and not backend.installed()
+    assert backend.of_another_station() and not backend.installed()
 
 
 def test_the_setup_is_given_the_folders_the_station_looks_in(tmp_path):
@@ -1544,7 +1545,7 @@ def test_a_hub_folder_closed_to_this_windows_account_is_anothers(tmp_path, monke
 
     backend = wh.WindowsHub(env={"ProgramData": str(tmp_path), "ProgramFiles": str(tmp_path)})
     monkeypatch.setattr(wh.os, "lstat", closed)
-    assert backend.of_another_version() and not backend.installed()
+    assert backend.of_another_station() and not backend.installed()
 
 
 def test_a_program_folder_closed_to_this_windows_account_is_no_hub(tmp_path, monkeypatch):
@@ -1760,3 +1761,674 @@ def test_a_group_nobody_is_in_yet_keeps_its_way_in_after_a_setup(tmp_path):
     runtime._lobby = key(9)
     runtime.install()
     assert f"lobby {key(9)}\n" in backend.requests[-1]
+
+
+# --- two stations on one PC: one hub, two books of cameras -------------------------------------------------------------
+class NoRelay(Mailbox):
+    def turn(self, hub_id, token):
+        return 501, None
+
+    def put(self, *a, **kw):
+        return 200
+
+
+@pytest.fixture
+def pc(tmp_path, monkeypatch):
+    """One PC: the folders and the SYSTEM task of its only hub (``tunnel``: the lists it took). ``station(folder)`` is a
+    station with its data there, made as the program makes it; the elevated setup writes the version it was given."""
+    import app_paths
+
+    tunnel = FakeBackend()
+    folder = tmp_path / "data" / "FPV-Uhyliant" / "wireguard"
+    request, state = folder / "request", folder / "state"
+    request.mkdir(parents=True)
+    state.mkdir()
+    (tmp_path / "pf" / "WireGuard").mkdir(parents=True)
+    for name in ("wireguard.exe", "wg.exe"):
+        (tmp_path / "pf" / "WireGuard" / name).write_bytes(b"")
+
+    def run(args, **kw):
+        if args[0] == "schtasks":
+            data = (request / "peers.txt").read_bytes()
+            tunnel.apply(data.decode())
+            (state / "state.txt").write_text("ok 1 " + hashlib.sha256(data).hexdigest())
+        elif args[0] == "powershell" and "FPV_WG_ARGS" in (kw.get("env") or {}):
+            command = base64.b64decode(json.loads(kw["env"]["FPV_WG_ARGS"])[-1].strip('"')).decode("utf-16-le")
+            tunnel.setups.append(re.search(r"-Version '([^']*)'", command).group(1))
+            (state / "hub.pub").write_text(HUB)
+            (state / "version.txt").write_text(tunnel.setups[-1] + "\r\n")
+        return SimpleNamespace(returncode=0, stdout='"x","S-1-5-21-1-2-3-1001"', stderr="")
+
+    clock, last = wh.time.time, [0.0]
+
+    def moving():  # Windows' clock moves in steps (Python 3.11): here every look at it is later than the one before
+        last[0] = max(clock(), last[0] + 0.0001)
+        return last[0]
+
+    monkeypatch.setattr(wh.time, "time", moving)
+    env = {"ProgramFiles": str(tmp_path / "pf"), "ProgramData": str(tmp_path / "data")}
+    real = wh.WindowsHub
+    monkeypatch.setattr(
+        wh, "WindowsHub", lambda **kw: real(env=env, run=run, sleep=lambda s: None, later=lambda work: None, **kw)
+    )
+
+    def station(name=""):
+        """ "" the installed one, "second-account" the same for another user of Windows, else a trial with its data in
+        the folder ``name``."""
+        released = name in ("", "second-account")
+        local = tmp_path / (name or "installed") if released else tmp_path / name / "FPV-Uhyliant-Trial"
+        base = local / "FPV-Uhyliant"
+        base.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setattr(app_paths, "BASE", base)
+        made = wh.WireGuardHub(
+            peers_path=base / "wireguard-peers.json",
+            reach=lambda: {
+                "state": "upnp",
+                "ok": made._probe("203.0.113.5", 51847),
+                "endpoints": ["203.0.113.5:51847"],
+            },
+            run_async=False,
+            timer=False,
+            platform="win32",
+            meet_url="https://meet.example",
+            meet_client=NoRelay(),
+            gather=lambda: ("192.168.1.10", ""),
+            trial=not released,
+        )
+        return made
+
+    def set_up(version):
+        (state / "hub.pub").write_text(HUB)
+        (state / "version.txt").write_text(version + "\r\n")
+
+    return SimpleNamespace(tunnel=tunnel, station=station, set_up=set_up, request=request)
+
+
+def flying(station, camera="cam", n=1):
+    station.checkReach()
+    assert station.camera_config(camera, key(n))
+    station.flying = lambda: True
+
+
+def everything(station):
+    """Whatever makes a station send its list, by itself or by a press that says nothing of the hub."""
+    station.checkReach()
+    station.meetTick()
+    station.directTick()
+    station.camera_config("other", key(7), ["203.0.113.5:51847"])
+    station.direct_camera("other", key(7))
+    station.add_station("node", key(8))
+    station.set_lobby(key(9))
+    station.apply_peers()
+    station.remove("other")
+    station.enter_lobby(key(5), key(6), "203.0.113.7:51847")
+    station.connect_group({"hubKey": key(6), "endpoint": "203.0.113.7:51847", "address": "10.47.0.6"})
+    station.leave_group_tunnel()
+    station.checkReach()
+
+
+def test_a_trial_beside_the_installed_station_never_takes_its_flown_drone_off_the_tunnel(pc):
+    pc.set_up(wh.SCRIPT_VERSION)  # as every version that knows no mark leaves it
+    installed = pc.station()
+    flying(installed)
+    sent = list(pc.tunnel.requests)
+    assert key(1) in sent[-1]
+    trial = pc.station("T")
+    everything(trial)
+    trial.setUpAlone()
+    assert pc.tunnel.requests == sent and pc.tunnel.setups == []
+    assert trial.state == "absent" and trial.kept and "інша станція" in trial.message
+    assert installed.state == "ready" and installed.camera_config("cam-2", key(2)), "it goes on as before"
+    assert key(1) in pc.tunnel.requests[-1] and key(2) in pc.tunnel.requests[-1]
+
+
+def test_the_installed_station_never_writes_to_the_hub_a_trial_set_up_nor_one_trial_to_anothers(pc):
+    trial = pc.station("T")
+    trial.install()
+    assert trial.state == "ready" and pc.tunnel.setups == [wh.SCRIPT_VERSION + wh.trial_mark()]
+    flying(trial)
+    sent = list(pc.tunnel.requests)
+    for other in (pc.station(), pc.station("U")):
+        everything(other)
+        assert pc.tunnel.requests == sent and other.state == "absent"
+    # A station out before the marks looks for the bare version: to it this hub is another version's.
+    assert pc.tunnel.setups[-1] not in wh.COMPATIBLE_VERSIONS
+    again = pc.station("T")  # started again: still its own
+    assert again.state == "ready" and again.camera_config("cam-2", key(2))
+    assert key(1) in pc.tunnel.requests[-1] and key(2) in pc.tunnel.requests[-1]
+
+
+def test_the_installed_stations_hub_is_set_up_used_after_a_restart_and_taken_back_as_before(pc):
+    first = pc.station()
+    first.install()
+    assert pc.tunnel.setups == [wh.SCRIPT_VERSION], "nothing new in what it leaves: a version before this reads it"
+    flying(first)
+    second = pc.station()
+    assert second.state == "ready" and second.camera_config("cam-2", key(2))
+    assert key(1) in pc.tunnel.requests[-1] and key(2) in pc.tunnel.requests[-1]
+    trial = pc.station("T")
+    trial.install()  # pressed under the text that says whose hub it is
+    assert trial.state == "ready" and second.state == "absent" and second.kept
+    second.install()
+    assert second.state == "ready" and trial.state == "absent" and key(1) in pc.tunnel.requests[-1]
+
+
+def test_the_installed_station_takes_a_trials_hub_back_only_by_a_press(pc):
+    trial = pc.station("T")
+    trial.install()
+    flying(trial)
+    installed = pc.station()
+    setups = len(pc.tunnel.setups)
+    installed.setUpAlone()  # a camera flashed, a way chosen
+    assert installed.station_join("node", key(8)) is None  # a member asks for a place
+    QCoreApplication.processEvents()
+    assert not installed.ensure_ready(sleep=lambda s: None)
+    assert "інша станція" in installed.why_not_ready() and "«Налаштувати WireGuard»" in installed.message
+    assert len(pc.tunnel.setups) == setups
+    trial.flying = lambda: False
+    installed.agree(installed.why_not_ready())
+    assert installed.ensure_ready(sleep=lambda s: None) and pc.tunnel.setups[-1] == wh.SCRIPT_VERSION
+
+
+@pytest.mark.parametrize("flown, pressed", [("", "T"), ("T", ""), ("", "second-account")])
+def test_a_setup_waits_while_another_station_of_the_pc_flies_over_the_hub(pc, flown, pressed):
+    flies = pc.station(flown)
+    flies.install()
+    flying(flies)
+    flies.heartbeat()
+    other = pc.station(pressed)
+    setups, sent = len(pc.tunnel.setups), list(pc.tunnel.requests)
+    other.install()
+    assert "іншої станції цього ПК" in other.message
+    other.directTick()
+    assert "іншої станції цього ПК" in other.message, "said until the landing"
+    assert len(pc.tunnel.setups) == setups and pc.tunnel.requests == sent and flies.state == "ready"
+    flies.flying = lambda: False
+    flies.heartbeat()
+    other.directTick()
+    assert "іншої станції цього ПК" not in other.message
+    other.install()
+    assert len(pc.tunnel.setups) == setups + 1 and other.state == "ready"
+
+
+def test_the_sign_of_a_flight_ends_with_its_station_and_is_only_for_a_flight_over_the_hub(pc, monkeypatch):
+    installed, trial = pc.station(), pc.station("T")
+    installed.install()
+    trial.flying = installed.flying = lambda: True
+    trial.heartbeat()  # flown some other way: this hub is not its own
+    assert not installed._flown_by_another()
+    installed.heartbeat()
+    assert trial._flown_by_another() and not installed._flown_by_another(), "its own flight is known without the file"
+    now = wh.time.time()
+    monkeypatch.setattr(wh.time, "time", lambda: now + wh.FLIGHT_FRESH_S + 2)  # closed or crashed in the flight
+    installed._backend._flight_mark.take_down()  # Windows drops it with the program
+    assert not trial._flown_by_another() and installed._backend._sign.exists()
+    monkeypatch.setattr(wh.time, "time", lambda: now + wh.FLIGHT_OLD_S + 60)
+    assert not trial._flown_by_another() and not installed._backend._sign.exists()
+    installed.flying = lambda: False
+    installed.others_fly = lambda: "?"  # nothing heard yet is not a flight
+    installed.heartbeat()
+    assert not installed._backend._sign.exists()
+    installed.others_fly = lambda: "Сокіл"  # a member's drone goes over this hub too
+    monkeypatch.undo()
+    installed.heartbeat()
+    assert installed._backend.installed() and trial._flown_by_another()
+
+
+def test_two_accounts_of_the_pc_never_touch_the_tunnel_the_other_one_flies_over(pc):
+    """One mark, one hub, two books of cameras."""
+    first = pc.station()
+    first.install()
+    flying(first)
+    first.heartbeat()
+    sent = list(pc.tunnel.requests)
+    second = pc.station("second-account")
+    assert second.state == "ready"
+    everything(second)
+    assert pc.tunnel.requests == sent
+    second._mapped = {"externalPort": wh.PORT, "method": "upnp"}
+    second._opener = SimpleNamespace(close=lambda *a: pytest.fail("the flown drone comes in through that port"))
+    assert not second.close_port()
+    assert first.camera_config("cam-2", key(2)), "the one that flies goes on as before"
+    first.flying = lambda: False
+    first.heartbeat()
+    second.directTick()  # what waited is sent after the landing
+    assert len(pc.tunnel.requests) == len(sent) + 2
+
+
+def test_who_flew_first_over_the_hub_is_never_held_by_another_account(pc):
+    first, second = pc.station(), pc.station("second-account")
+    first.install()
+    flying(first)
+    first.heartbeat()
+    second.flying = lambda: True
+    second.heartbeat()  # opened later, over the hub too
+    assert first.camera_config("cam-2", key(2)), "a drone that moved, a relay: its lists go"
+    assert not second.camera_config("cam-3", key(3), ["203.0.113.5:51847"])
+    told = []
+    second.changed.connect(lambda: told.append(second.message))
+    second.heartbeat()
+    second.heartbeat()
+    assert second.state == "ready" and told == [wh.HELD_TEXT]
+    first.flying = lambda: False
+    first.heartbeat()
+    second.directTick()  # still flying itself, but it waited only for the other one
+    second.heartbeat()
+    assert key(3) in pc.tunnel.requests[-1] and told[1:] == [""]
+
+
+def test_a_flight_over_the_local_network_holds_a_setup_but_no_list(pc):
+    first, second = pc.station(), pc.station("second-account")
+    first.install()
+    second.flying, second.over_tunnel = lambda: True, lambda: wh.in_tunnel("192.168.1.20")
+    second.heartbeat()
+    flying(first)  # opened after it
+    first.heartbeat()
+    assert first.camera_config("cam-2", key(2)) and first._setup_must_wait()
+    second.over_tunnel = lambda: None  # the camera went silent: as it was
+    second.heartbeat()
+    assert first.camera_config("cam-4", key(4))
+    second.over_tunnel = lambda: wh.in_tunnel("10.47.1.0")  # it went over to the tunnel, later than the first
+    second.heartbeat()
+    assert first.camera_config("cam-5", key(5)) and not second.camera_config("cam-3", key(3), ["203.0.113.5:51847"])
+
+
+@pytest.mark.parametrize("way", [None, True])
+def test_a_station_that_left_the_tunnel_is_not_the_first_over_it(pc, way):
+    """The address is not known in the first second, or the camera came home to the LAN."""
+    first, second = pc.station(), pc.station("second-account")
+    first.install()
+    now = [100.0]
+    first._clock = lambda: now[0]
+    first.flying, first.over_tunnel = lambda: True, lambda: way
+    first.heartbeat()
+    first.over_tunnel, first.heard_outside = lambda: False, lambda: True
+    now[0] += wh.TUNNEL_LEFT_S
+    first.heartbeat()
+    flying(second)
+    second.heartbeat()
+    sent = list(pc.tunnel.requests)
+    assert not first.camera_config("cam-2", key(2), ["203.0.113.5:51847"]) and pc.tunnel.requests == sent
+    first.over_tunnel = lambda: True  # back: the later one now
+    first.heartbeat()
+    assert not first.camera_config("cam-2", key(2), ["203.0.113.5:51847"]) and second.camera_config("cam-3", key(3))
+
+
+def test_two_flights_of_one_millisecond_still_have_a_first(pc, monkeypatch):
+    first, second = pc.station(), pc.station("second-account")
+    first.install()
+    start = float(int(wh.time.time()))
+    flying(first)
+    second.flying = lambda: True
+    for station, at in ((first, start + 0.0006), (second, start + 0.0008)):
+        with monkeypatch.context() as clock:
+            clock.setattr(wh.time, "time", lambda at=at: at)
+            station.heartbeat()
+    assert second._must_yield() and not first._must_yield()
+
+
+def test_two_flights_of_the_very_same_moment_have_one_first(pc, monkeypatch):
+    first, second = pc.station(), pc.station("second-account")
+    first.install()
+    flying(first)
+    second.flying = lambda: True
+    with monkeypatch.context() as clock:
+        now = wh.time.time()
+        clock.setattr(wh.time, "time", lambda: now)
+        first.heartbeat()
+        second.heartbeat()
+        assert first._must_yield() != second._must_yield()
+
+
+def test_a_crash_in_a_flight_does_not_lose_the_first_place(pc):
+    first, second = pc.station(), pc.station("second-account")
+    first.install()
+    flying(first)
+    first.heartbeat()
+    second.flying = lambda: True
+    second.heartbeat()
+    again = pc.station()
+    again.flying = lambda: True
+    again.heartbeat()
+    assert again.camera_config("cam-2", key(2))
+    assert not second.camera_config("cam-3", key(3), ["203.0.113.5:51847"])
+
+
+def test_a_station_that_crashed_in_a_flight_does_not_wait_for_its_own_sign(pc):
+    first = pc.station()
+    first.install()
+    flying(first)
+    first.heartbeat()
+    first._backend._flight_mark.take_down()  # Windows drops it with the program
+    again = pc.station()
+    assert not again._flown_by_another() and again.camera_config("cam-2", key(2))
+
+
+def test_a_hub_closed_to_this_windows_account_is_not_set_up_without_a_press(pc, monkeypatch):
+    station, real = pc.station(), os.listdir
+
+    def closed(path="."):
+        if str(path) == str(pc.request):
+            raise PermissionError(path)
+        return real(path)
+
+    monkeypatch.setattr(wh.os, "listdir", closed)
+    station.setUpAlone()
+    assert station.kept and pc.tunnel.setups == [] and "спершу посадіть" in station.message
+
+
+def test_the_press_is_never_offered_without_whose_hub_it_is(pc):
+    installed = pc.station()
+    installed._finish("failed", "Не вдалося завантажити WireGuard. Перевірте інтернет.")
+    assert "інша станція" not in installed.message
+    pc.station("T").install()
+    assert "Не вдалося завантажити" in installed.message and "інша станція" in installed.message
+
+
+def test_a_press_under_an_older_text_never_takes_the_hub_set_up_since(pc):
+    installed, trial = pc.station(), pc.station("T")
+    installed.heartbeat()
+    shown, told = installed.message, []
+    assert "інша станція" not in shown
+    installed.changed.connect(lambda: told.append(installed.message))
+    trial.install()
+    setups = len(pc.tunnel.setups)
+    assert not installed.setUp(shown), "pressed before the next heartbeat"
+    assert trial.state == "ready" and len(pc.tunnel.setups) == setups and "інша станція" in told[-1]
+    del told[:]
+    installed.heartbeat()
+    installed.heartbeat()
+    assert len(told) == 1 and "інша станція" in told[0], "and the window is told by itself, once"
+    assert installed.setUp(told[0]) and installed.state == "ready" and trial.state == "absent"
+
+
+def test_a_moments_miss_of_the_hub_in_flight_keeps_the_sign_and_the_first_place(pc, monkeypatch):
+    first, second = pc.station(), pc.station("second-account")
+    first.install()
+    now = [100.0]
+    first._clock = lambda: now[0]
+    flying(first)
+    first.heartbeat()
+    second.flying = lambda: True
+    second.heartbeat()
+    with monkeypatch.context() as held:
+        held.setattr(first._backend, "installed", lambda: False)  # an antivirus holds version.txt
+        now[0] += 1
+        first.heartbeat()
+        assert second._flown_by_another()
+    now[0] += 1
+    first.heartbeat()
+    assert first.camera_config("cam-2", key(2)) and not second.camera_config("cam-3", key(3), ["203.0.113.5:51847"])
+    monkeypatch.setattr(first._backend, "installed", lambda: False)  # taken for good
+    now[0] += wh.HUB_GONE_S
+    first.heartbeat()
+    assert not second._flown_by_another()
+
+
+def test_a_flight_over_the_stations_address_does_not_hold_the_lists_of_another_account(pc):
+    first, second = pc.station(), pc.station("second-account")
+    first.install()
+    now = [100.0]
+    second._clock = lambda: now[0]
+    second.flying, second.over_tunnel, second.video_outside = lambda: True, lambda: None, lambda: True
+    second.heartbeat()
+    flying(first)  # opened after it
+    first.heartbeat()
+    assert first.camera_config("cam-2", key(2))
+    first.flying = lambda: False
+    first.heartbeat()
+    second.over_tunnel = lambda: True  # its control goes over the tunnel: a moment of silence changes nothing
+    second.heartbeat()
+    second.over_tunnel = lambda: None
+    now[0] += 5
+    second.heartbeat()
+    assert not first.camera_config("cam-4", key(4), ["203.0.113.5:51847"])
+    now[0] += 10 * wh.TUNNEL_LEFT_S  # behind a hill
+    second.heartbeat()
+    assert not first.camera_config("cam-4", key(4), ["203.0.113.5:51847"])
+    second.over_tunnel, second.heard_outside = lambda: False, lambda: True
+    second.heartbeat()
+    assert first.camera_config("cam-4", key(4))
+
+
+def test_an_old_check_of_the_lan_never_ends_a_flight_over_the_tunnel(pc):
+    """3 s without an answer: the way is guessed from checks that are minutes old (review of PR 1077)."""
+    first, second = pc.station(), pc.station("second-account")
+    first.install()
+    now = [100.0]
+    first._clock = lambda: now[0]
+    flying(first)
+    first.over_tunnel = lambda: True
+    first.heartbeat()
+    for way, outside, after in ((False, False, 100), (True, False, 1), (False, True, 5)):
+        first.over_tunnel, first.heard_outside = lambda way=way: way, lambda outside=outside: outside
+        now[0] += after
+        first.heartbeat()
+        assert not second.camera_config("cam-3", key(3), ["203.0.113.5:51847"])
+    now[0] += wh.TUNNEL_LEFT_S  # it does fly on another way now
+    first.heartbeat()
+    assert second.camera_config("cam-3", key(3)) and key(1) not in pc.tunnel.requests[-1]
+    first.over_tunnel = lambda: True  # back in the tunnel: its own list goes again by itself
+    first.heartbeat()
+    first.directTick()
+    assert key(1) in pc.tunnel.requests[-1]
+
+
+@pytest.mark.parametrize("heard", [1, 2])
+@pytest.mark.parametrize("was_in_it", [False, True])
+def test_a_drone_that_flies_out_of_the_lan_finds_its_place_in_the_tunnel(pc, was_in_it, heard):
+    first, second = pc.station(), pc.station("second-account")
+    first.install()
+    now = [100.0]
+    first._clock = lambda: now[0]
+    flying(first)
+    first.over_tunnel, first.heard_outside = lambda: was_in_it, lambda: not was_in_it
+    first.heartbeat()
+    first.over_tunnel, first.heard_outside = lambda: False, lambda: True
+    now[0] += wh.TUNNEL_LEFT_S
+    for _ in range(heard):
+        first.heartbeat()
+    assert second.camera_config("cam-3", key(3)) and key(1) not in pc.tunnel.requests[-1]
+    first.heard_outside = lambda: False  # out of Wi-Fi range; the last check of the LAN still says «available»
+    for _ in range(wh.OUTSIDE_LOST_S):
+        now[0] += 1
+        first.heartbeat()
+        first.directTick()
+    assert key(1) in pc.tunnel.requests[-1]
+    assert not second.camera_config("cam-4", key(4), ["203.0.113.5:51847"]), "and it keeps it"
+
+
+def test_a_list_that_the_task_did_not_take_goes_again(pc):
+    first = pc.station()
+    first.install()
+    now = [100.0]
+    first._clock = lambda: now[0]
+    flying(first)
+    sent, apply = [], first._backend.apply
+    first._backend.apply = lambda text: sent.append(text) or (False, "task refused")
+    first._say_list = True
+    for _ in range(wh.LIST_AGAIN_S):
+        first.directTick()
+        now[0] += 1
+    assert len(sent) == 1, "not every second"
+    first._backend.apply = lambda text: sent.append(text) or apply(text)
+    for _ in range(3 * wh.LIST_AGAIN_S):
+        first.directTick()
+        now[0] += 1
+    assert len(sent) == 2 and key(1) in pc.tunnel.requests[-1]
+    first._backend.apply, first._say_list = lambda text: sent.append(text) or (False, "task refused"), True
+    for _ in range(600):
+        first.directTick()
+        now[0] += 1
+    assert len(sent) <= 2 + 14, "a task that never takes it is asked ever rarer"
+    # The drone leaves the LAN during such a long pause: a new need does not wait for its end.
+    first._say_at, first._over_tunnel, first._tunnel_at = now[0] + 50, False, -1e18
+    first.over_tunnel, before = lambda: True, len(sent)
+    first.heartbeat()
+    first.directTick()
+    assert len(sent) == before + 1
+
+
+def test_a_flight_whose_sign_cannot_be_written_is_known_by_its_mark(pc):
+    first, second = pc.station(), pc.station("second-account")
+    first.install()
+    flying(first)
+    first.heartbeat()
+    for sign in pc.request.glob(wh.FLIGHT_SIGN + "*"):  # a full disk
+        sign.unlink()
+    assert second._setup_must_wait()
+    first.flying = lambda: False
+    first.heartbeat()
+    assert not second._setup_must_wait()
+
+
+def closed_folder(monkeypatch, pc):
+    look = wh.os.listdir
+
+    def listdir(path="."):
+        if str(path) == str(pc.request):
+            raise PermissionError(13, "closed")
+        return look(path)
+
+    monkeypatch.setattr(wh.os, "listdir", listdir)
+
+
+def test_a_flight_is_known_also_where_the_hubs_folder_is_closed_to_this_windows_account(pc, monkeypatch):
+    first, second = pc.station(), pc.station("second-account")
+    first.install()
+    flying(first)
+    first.heartbeat()
+    with monkeypatch.context() as held:
+        closed_folder(held, pc)
+        held.setattr(second._backend, "installed", lambda: False)
+        setups = len(pc.tunnel.setups)
+        assert second.setUp(second.message) and len(pc.tunnel.setups) == setups and "летить" in second.message
+        first.flying = lambda: False
+        first.heartbeat()
+        second.directTick()
+        assert second.setUp(second.message) and len(pc.tunnel.setups) == setups + 1
+
+
+def test_a_hub_being_set_up_by_another_station_is_not_taken_for_nobodys(pc):
+    installed, trial = pc.station(), pc.station("T")
+    seen, setup = [], trial._backend.setup
+
+    def slow(msi, **kw):  # the elevated setup says whose hub it is last
+        for start in (installed.setUpAlone, lambda: installed.setUp(installed.message)):
+            start()
+            installed.directTick()
+            seen.append((installed.state, installed.message, installed.ensure_ready(timeout=1)))
+        return setup(msi, **kw)
+
+    trial._backend.setup = slow
+    trial.install()
+    assert trial.state == "ready" and len(pc.tunnel.setups) == 1, "only the one that began first"
+    assert seen == [("absent", wh.SETUP_ELSEWHERE_TEXT, False)] * 2
+    installed.directTick()
+    assert "інша станція" in installed.message and installed.kept
+    assert not installed._backend.setup_under_way()
+
+
+def test_a_hub_set_up_by_another_station_during_the_download_is_not_taken(pc):
+    installed, trial = pc.station(), pc.station("T")
+    installed._backend.wireguard_present = lambda: False
+    installed._download, installed._verify = lambda url, target: trial.install(), lambda target: True
+    installed.install()
+    assert trial.state == "ready" and len(pc.tunnel.setups) == 1
+    assert installed.state == "absent" and "інша станція" in installed.message
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' named objects")
+def test_a_mark_is_seen_by_another_program_and_goes_with_it():
+    name = f"test-{os.getpid()}"
+    mine = wh.PcMark(name)
+    assert mine.put_up() and mine.up() and not mine.put_up()
+    look = f"import wireguard_hub as w; m = w.PcMark({name!r}); print(m.up(), m.put_up())"
+    run = [sys.executable, "-c", look]
+    here = os.path.dirname(wh.__file__)
+    assert subprocess.run(run, cwd=here, capture_output=True, text=True, timeout=60).stdout.split() == ["True", "False"]
+    mine.take_down()
+    assert not mine.up()
+    assert subprocess.run(run, cwd=here, capture_output=True, text=True, timeout=60).stdout.split() == ["False", "True"]
+    assert not mine.up()
+
+
+def test_a_station_shows_that_its_hub_was_taken_but_not_for_a_moments_miss(pc, monkeypatch):
+    installed = pc.station()
+    installed.install()
+    installed.camera_config("cam", key(1))
+    now, told = [100.0], []
+    installed._clock = lambda: now[0]
+    installed.heartbeat()
+    installed.changed.connect(lambda: told.append(installed.state))
+    pc.station("T").install()
+    installed.heartbeat()
+    assert told == [] and installed.camera_host("cam")
+    now[0] += wh.HUB_GONE_S
+    installed.heartbeat()
+    installed.heartbeat()
+    assert told == ["absent"] and installed.camera_host("cam") == ""
+
+
+def test_a_trials_own_older_hub_is_not_another_stations(pc):
+    trial = pc.station("T")
+    pc.set_up("0123456789abcdef" + trial._backend._own_mark)
+    assert trial.state == "absent" and not trial.kept
+    trial.setUpAlone()
+    assert trial.state == "ready"
+
+
+def test_a_station_never_gives_back_the_routers_port_of_anothers_hub(pc):
+    installed = pc.station()
+    installed.install()
+    trial = pc.station("T")
+    opened = []
+
+    class Closing:
+        def close(self, *a):
+            opened.append(a)
+            return True
+
+    for station in (trial, installed):
+        station._mapped, station._opener = {"externalPort": wh.PORT, "method": "upnp"}, Closing()
+    assert not trial.close_port() and opened == []
+    assert installed.close_port() and opened == [(wh.PORT, "upnp")]
+
+
+def test_a_camera_is_not_talked_to_over_the_tunnel_of_another_station(pc):
+    trial = pc.station("T")
+    trial.install()
+    assert trial.camera_config("cam", key(1), ["203.0.113.5:51847"])
+    host = trial.camera_host("cam")
+    assert host.startswith("10.47.")
+    installed = pc.station()
+    installed.install()
+    assert trial.camera_host("cam") == "", "that address may be the installed station's drone now"
+    assert installed.camera_config("cam-2", key(2), ["203.0.113.5:51847"]) and installed.camera_host("cam-2")
+    trial.install()
+    assert trial.camera_host("cam") == host and installed.camera_host("cam-2") == ""
+
+
+def test_whose_mark_a_station_has(tmp_path, monkeypatch):
+    import version
+
+    monkeypatch.setattr(version, "DEV_STATION", "")
+    monkeypatch.setattr(version, "VERSION", "2.1.54")
+    local = tmp_path / "Local"
+    env = {"LOCALAPPDATA": str(local)}
+    installed = local / "FPV-Uhyliant"
+    trial = local / wh.TRIAL_FOLDER / "FPV-Uhyliant"
+    installed.mkdir(parents=True)
+    assert wh.trial_mark(installed, env) == "", "«Станція (розробка)» too: the same folder, with the same book"
+    assert wh.trial_mark(local / "x" / ".." / "FPV-Uhyliant", env) == ""
+    mark = wh.trial_mark(trial, env)
+    assert re.fullmatch(r"-trial-[0-9a-f]{16}", mark) and mark == wh.trial_mark(trial, env)
+    others = {wh.trial_mark(tmp_path / name / "FPV-Uhyliant", env) for name in ("Mine", f"Other/{wh.TRIAL_FOLDER}")}
+    assert len(others | {"", mark}) == 4, "started by hand with its data elsewhere: a station of its own"
+    import app_paths
+
+    real = wh._known_folder
+    monkeypatch.setattr(wh, "_known_folder", lambda csidl, name, default, _env: real(csidl, name, default, env))
+    for base, expected in ((installed, False), (trial, True)):  # a trial from the source has a release's number
+        monkeypatch.setattr(app_paths, "BASE", base)
+        assert wh.is_trial() is expected

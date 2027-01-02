@@ -53,7 +53,7 @@ Group = make('Group', {'role': str, 'status': str, 'message': str, 'serverName':
               'leaveServer': ((), bool, lambda self: calls.append('leave') or True)})
 Hub = make('Hub', {'state': str, 'message': str, 'reach': 'QVariantMap', 'canInstall': bool, 'groupReach': 'QVariantMap',
                    'turnKey': str, 'turnHelpUrl': str},
-           {'install': ((), None, lambda self: None), 'checkGroupReach': ((), None, lambda self: None)})
+           {'setUp': ((str,), bool, lambda self, shown: calls.append(('setup', shown)) or True), 'checkGroupReach': ((), None, lambda self: None)})
 
 STEPS = ['Натисніть «Відкрити налаштування роутера» (192.168.0.1) і увійдіть.', 'Знайдіть розділ «Переадресація портів».',
          'Додайте правило: протокол UDP, порт 51847, адреса ПК 192.168.0.20.']
@@ -154,9 +154,11 @@ def text(name):
 account.set(mode='member')
 group.set(role='member', leaveView=leave_view('member', given('b')))
 # a member's PC without a hub of its own version: the text names this button, so it is there too
-hub.set(state='absent', canInstall=True)
+hub.set(state='absent', canInstall=True, message='Чий це хаб.')
 app.processEvents()
 assert find('groupNetSetUp').property('visible') is True
+find('groupNetSetUp').clicked.emit()
+assert calls.pop() == ('setup', '⚠ Мережа групи не працює: Чий це хаб.'), 'the press says what was written above it'
 hub.set(state='ready', canInstall=False)
 app.processEvents()
 assert find('groupNetSetUp').property('visible') is False

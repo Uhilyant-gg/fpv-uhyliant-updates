@@ -59,7 +59,9 @@ class World:
     def _connections(self, selected):
         """The station's own rules for the camera's address (ConnectionsRuntime), without its screens and threads."""
         rules = cr.ConnectionsRuntime
-        self.book = book = SimpleNamespace(_statuses={"cam": {}}, _selected={"cam": selected}, _agent_path={})
+        self.book = book = SimpleNamespace(
+            _statuses={"cam": {}}, _selected={"cam": selected}, _agent_path={}, _agent_answered={}
+        )
         book._host = lambda device, kind: {"local": LAN, "cloud": TUNNEL}.get(kind, "")
         book.agent_path_allowed = lambda device, host: rules.agent_path_allowed(book, device, host)
         self.agent._connections = SimpleNamespace(
