@@ -1633,6 +1633,53 @@ def test_a_knob_read_by_its_own_parameter_is_compared_by_its_value(clock, knob, 
         mine[channel - 5] = ours
         why = answer(drone, "MAVLink", mine, kind, throttle=1600)
         assert (f"(канал {channel}): у дрона посередині (1400)" in why) is apart and bool(why) is apart, (ours, why)
+        assert isinstance(why, arm_block.Ask) is apart, why
+
+
+@pytest.mark.parametrize("held", [988, 1500])
+@pytest.mark.parametrize("vehicle", [{"TUNE": 4}, {"TUNE_CHAN": 6}, {"ICE_START_CHAN": 6}], ids=str)
+def test_a_radio_without_the_knob_can_take_the_drone(clock, vehicle, held):
+    """Review of 98adfcdf: the knob at 1300, the new radio sends the same value for ever: «Прийняти» was refused for ever."""
+    drone, aux = left_alone(clock, {"FLTMODE_CH": 8, **vehicle}, receiver=16)
+    drone["rcChannels"][5] = 1300
+    mine = [aux[0], held, *aux[2:]]
+    why = answer(drone, "MAVLink", mine, ACCEPT, throttle=1600)
+    assert isinstance(why, arm_block.Ask), why
+    assert "(канал 6): у дрона посередині (1300), у вас" in why and "можуть змінитися" in why and "ще раз" in why
+    assert why.what == {(5, drone["fcSwitches"][1]["name"])}
+    # A switch that stands otherwise, or another throttle, refuses as ever, knob or no knob.
+    for other, gas in (([LOW, *mine[1:]], 1600), (mine, 1000), ([*mine[:3], UP, *mine[4:]], 1600)):
+        refused = answer(drone, "MAVLink", other, ACCEPT, throttle=gas)
+        assert refused and not isinstance(refused, arm_block.Ask), refused
+    drone["rcChannels"][5] = UP  # «Забрати»: nobody else steers, a question too
+    check(answer({**drone, "rcReceived": 0}, "MAVLink", mine, TAKE, throttle=1600), Q("(канал 6): у дрона вгорі"))
+
+
+@pytest.mark.parametrize("held, asked", [(988, False), (1500, True), (UP, True)])
+@pytest.mark.parametrize("kind, word", [(ACCEPT, "прийняти"), (TAKE, "взяти")])
+def test_the_engines_channel_on_the_ground(clock, kind, word, held, asked):
+    """ICE_START_CHAN starts the engine with the motors off: said, and never a refusal without end."""
+    drone, aux = left_alone(clock, {"FLTMODE_CH": 8, "ICE_START_CHAN": 6}, receiver=16)
+    drone["armed"] = False
+    drone["rcChannels"][4] = LOW
+    why = answer(drone, "MAVLink", [LOW, held, *aux[2:]], kind)
+    check(why, Q("Двигун може запуститися") if asked else "", TAKE)
+    assert not asked or ("«запуск двигуна» (канал 6)" in why and f"Усе одно {word}" in why), why
+
+
+def test_a_knobs_channel_whose_function_was_not_read_may_be_arm(clock):
+    """RC6_OPTION is missing: it may be 153, and the knob's parameter takes nothing of that care away."""
+    knob = {"channel": 5, "name": fc_switches.KNOB, "kind": "mode", "block": True, "slide": True, "knob": "only"}
+    arm = {"channel": 4, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1800, 2101]]}
+    flying, mine = [1500, 1500, 1000, 1500, LOW, LOW], [1500, 1500, 1000, 1500, LOW, UP]
+    for armed in (False, True):
+        drone = [*flying[:4], UP if armed else LOW, LOW]
+        ours = [*mine[:4], drone[4], UP]
+        about = {"whole": False, "kept": True, "arm_named": False}
+        plain = arm_block.handover_why(ours, drone, [arm], armed, **about)
+        assert plain and not isinstance(plain, arm_block.Ask)
+        why = arm_block.handover_why(ours, drone, [arm, knob], armed, **about)
+        assert why and not isinstance(why, arm_block.Ask), why
 
 
 COPTER, PLANE, ROVER = {"FS_THR_ENABLE": 1}, {"THR_FAILSAFE": 1}, {"FS_THR_ENABLE": 1, "MODE_CH": 8}
@@ -1644,8 +1691,11 @@ WHAT_FOR = "(для чого — невідомо)"
     [
         (COPTER, 6, {}, True),  # TUNE up to 4.5: always channel 6, and only without an option there
         (COPTER, 6, {6: 4}, False),  # the channel has a function: compared by it (here the same place)
+        ({**COPTER, "TUNE": 0}, 6, {}, False),  # read, and nobody turns anything there
         (COPTER, 9, {}, False),  # nobody turns anything there
         (PLANE, 9, {}, True),  # TUNE_CHAN, ICE_START_CHAN: any channel
+        ({**PLANE, "TUNE_CHAN": 0}, 9, {}, True),
+        ({**PLANE, "TUNE_CHAN": 0, "ICE_START_CHAN": 0}, 9, {}, False),
         (ROVER, 6, {}, False),
         ({}, 6, {}, False),  # which vehicle it is was not read
     ],

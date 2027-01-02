@@ -176,7 +176,21 @@ def test_a_knob_without_an_option_is_named(params, channel, name, ground):
 
 def test_a_knob_shares_its_channel_with_a_function():
     (item,) = ardupilot_switches({"FLTMODE_CH": 0, **OPTIONS, "RC7_OPTION": 153, "ICE_START_CHAN": 7})
-    assert item["name"] == "ARM, запуск двигуна" and item["kind"] == "arm" and item["slide"] and item["modeToo"]
+    assert item["name"] == "ARM, запуск двигуна" and item["kind"] == "arm" and item["knob"] == "too"
+    assert "modeToo" not in item and "slide" not in item, "its ARM is compared as without the knob"
+
+
+def test_a_channel_is_unnamed_only_while_its_parameter_was_not_read():
+    from fc_switches import ardupilot_unnamed
+
+    copter, plane = ({"FLTMODE_CH": 8, **OPTIONS, name: 1} for name in ("FS_THR_ENABLE", "THR_FAILSAFE"))
+    assert ardupilot_unnamed(copter) == [5]
+    assert ardupilot_unnamed({**copter, "TUNE": 0}) == ardupilot_unnamed({**copter, "TUNE": 4}) == []
+    some = [ch for ch in range(4, 16) if ch != 7]
+    assert ardupilot_unnamed(plane) == some
+    for one in ({"TUNE_CHAN": 0}, {"ICE_START_CHAN": 0}):
+        assert ardupilot_unnamed({**plane, **one}) == some, "the other one may still be on any channel"
+    assert ardupilot_unnamed({**plane, "TUNE_CHAN": 0, "ICE_START_CHAN": 0}) == []
 
 
 def test_what_the_controller_does_not_answer_changes_nothing():
