@@ -163,11 +163,11 @@ class GroupClient(cloud_api.CloudClient):
 
 
 # --- what the hub does with the cloud's group (pure: tested without a hub) -----------------------------------------
-def hub_plan(group, on_hub, flying=(), applied_gen=0):
+def hub_plan(group, on_hub, flying=(), applied_gen=0, silent=()):
     """What the hub station changes so its member stations are the cloud group's.
 
     group: the cloud's view; on_hub: {node: member} of the hub now (group_server.station_nodes); flying: the stations
-    that hold a camera for a flight now. → {'add': [(node, wgKey, pilot, name)], 'remove': [node], 'wait': [node],
+    that hold a camera for a flight now; silent: last heard flying, not removed yet either (group_server). → {'add': [(node, wgKey, pilot, name)], 'remove': [node], 'wait': [node],
     'rotate': bool}: a station in flight is never removed and never gets another key (it waits), and the cameras get a
     new password when the cloud's passwordGen went up without a removal here (a member without a station on this hub
     left). A station's place belongs to its key: one whose node is not its key's is not taken, and of two members with
@@ -199,8 +199,9 @@ def hub_plan(group, on_hub, flying=(), applied_gen=0):
         )
     ]
     gone = sorted(n for n in on_hub if n not in wanted)
-    remove = [n for n in gone if n not in flying]
-    wait = held + [n for n in gone if n in flying]
+    stays = flying | set(silent or ())
+    remove = [n for n in gone if n not in stays]
+    wait = held + [n for n in gone if n in stays]
     gen = int((group or {}).get('passwordGen') or 0)
     return {
         'add': add,
@@ -1051,12 +1052,36 @@ class CloudGroup(QObject):
         self._background(lambda: self._client.read(session, gid), finish)
 
     def read_now(self, gid):
-        """The cloud's record of a group as it is now; None without an answer. Blocking: a worker thread only."""
+        """(the cloud's record of a group as it is now, the cloud's clock or None). The record is {} when there is no
+        such group (or this account is not in it), None when the cloud did not say. Blocking: a worker thread only."""
         session = self._session()
         try:
-            return self._client.read(session, gid)[1] if session is not None else None
-        except Exception:  # noqa: BLE001 - no clear answer: leaving itself says why
+            group = self._client.read(session, gid)[1] if session is not None else None
+        except cloud_api.CloudError as error:
+            group = {} if error.code == 'not found' else None
+        except Exception:  # noqa: BLE001 - no clear answer
+            group = None
+        return group, getattr(self._client, 'clock', None)
+
+    def own_now(self, but=()):
+        """[(record, the cloud's clock)] of the account's groups that stop or change hands with it: it owns them, or a PC
+        of its is their server; without those in ``but``. None: not all of them were read. Blocking, as above."""
+        session = self._session()
+        try:
+            rows = self._client.mine(session) if session is not None else None
+        except Exception:  # noqa: BLE001 - no clear answer
+            rows = None
+        if rows is None:
             return None
+        found = []
+        for gid in [row.get('id') for row in rows if row.get('id') not in but]:
+            group, now = self.read_now(gid)
+            if group is None:
+                return None
+            hub = group.get('hub') or {}
+            if group.get('role') == 'owner' or (hub.get('node') and hub.get('account') == group.get('me')):
+                found.append((group, now))
+        return found
 
     def leave_job(self, gid, action):
         """For a worker thread: this account leaves the group, or deletes it for everyone. '' when the cloud did it (or
@@ -1084,7 +1109,7 @@ class CloudGroup(QObject):
         if not state.ready or wg is None or not (group or {}).get('members'):
             return applied_gen
         on_hub = state.station_nodes()
-        plan = hub_plan(group, on_hub, state.flying_nodes(), applied_gen)
+        plan = hub_plan(group, on_hub, state.flying_nodes(), applied_gen, state.silent_nodes())
         for node, key, pilot, name in plan['add']:
             state.admit_station(node, pilot, name, key)
         for node in plan['remove']:

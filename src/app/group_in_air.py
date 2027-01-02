@@ -1,9 +1,9 @@
-"""Who flies in a group this station is not on, asked before the group goes from this PC.
+"""Who flies in a group, asked before the group goes from this PC; ``why_not`` has the whole rule as a table.
 
-Its member stations reach their drones over this PC's hub, and its server does not run here now, so no station tells this
-PC that it flies. Asked are the flights the server still held, the cloud's last word of every camera, and every camera
-that answers on this PC's hub, each with one login (who_flies). A camera that answers and cannot say is never «nobody»:
-then the group is left where it is, and the sentence says the way that is always open, the group's own server.
+The member stations of a group this station is not on reach their drones over this PC's hub, and its server does not run
+here now, so no station tells this PC that it flies. Asked are the flights the server still remembers, the cloud's last
+word of every camera, and every camera that answers on this PC's hub, each with one login (who_flies). Not known is never
+«nobody», and every refusal says the way out of it.
 """
 
 from __future__ import annotations
@@ -18,7 +18,9 @@ ANSWER_S = 20  # a camera silent on the hub this long is not flown over it
 SILENT = 'silent'
 KNOCK_S = 3
 AGAIN_S = 2
-CLOUD_WORD_S = 3600  # the cloud keeps «flown» of a camera that was switched off in the field: not believed for ever
+# The cloud writes a camera's word again when it changes, else once in 24 h (tools/meet_worker/group.js, SAID_AGAIN_S): a
+# camera that flies on has a word this old, one switched off in the field keeps «flown» until then.
+CLOUD_WORD_S = 25 * 3600
 
 UNKNOWN = (
     'Камера «{}» не каже, чи летить, тому нічого не змінено. Вимкніть її живлення й натисніть ще раз '
@@ -26,8 +28,17 @@ UNKNOWN = (
 )
 
 
+CLOUD_FLOWN = 'За даними хмари камера «{}» летить, тому нічого не змінено. Якщо вона вже на землі, увімкніть її й за хвилину натисніть ще раз'
+ON_ITS_SERVER = ' або перейдіть на сервер цієї групи й видаліть його там.'
+IN_A_DAY = '. Якщо камери вже немає, це стане можливо за добу.'
+UNREAD = 'Немає зв’язку з хмарою, тому не відомо, чи хтось летить. Нічого не змінено. Спробуйте, коли буде інтернет і вхід в акаунт.'
+
+
+NOTHING = ', тому нічого не змінено'
+
+
 def flies_text(name) -> str:
-    return f'Зараз летить {name}, тому нічого не змінено. Після посадки натисніть ще раз.'
+    return f'Зараз летить {name}{NOTHING}. Після посадки натисніть ще раз.'
 
 
 def _ssh_open(address) -> bool:
@@ -61,26 +72,52 @@ def ask_camera(address, shell, me, knock=_ssh_open, sleep=time.sleep, clock=time
         sleep(AGAIN_S)
 
 
+def silent_text(name, left) -> str:
+    """Last heard flying, then silent: for ``left`` seconds more not known whether it has landed."""
+    return f'{name} летить або вже сів: зв’язку з ним немає. Натисніть ще раз після посадки або за {int(left // 60) + 1} хв.'
+
+
 def cloud_says(group, now=None) -> dict:
-    """{camera id: the cloud heard lately that it is flown}."""
-    now, out = time.time() if now is None else now, {}
+    """{camera id: by the cloud it is flown, or cannot tell}. now: the cloud's own clock (None: not known, and the word
+    counts at any age: this PC's clock may be off)."""
+    out = {}
     for camera in (group or {}).get('cameras') or []:
         said = camera.get('said') or {}
-        out[camera.get('id')] = bool(said.get('fly')) and now - int(said.get('at') or 0) < CLOUD_WORD_S
+        out[camera.get('id')] = bool(said.get('fly')) and (now is None or now - int(said.get('at') or 0) < CLOUD_WORD_S)
     return out
 
 
-def why_not(state=None, group=None, address_of=None, ask=None) -> str:
+def why_not(state=None, group=None, address_of=None, ask=None, now=None, unread=False) -> str:
     """'' = the group may go, else the sentence for the pilot. Blocking (about ANSWER_S): a worker thread only.
 
-    state: the group's GroupServerState when its server is this PC; group: the cloud's record of it, read now;
-    address_of(camera id): its place on this PC's hub, None when this PC is no hub now; ask(address): ``ask_camera``."""
+    state: the group's GroupServerState when its server is this PC; group: the cloud's record of it, read now (now: the
+    cloud's clock; unread: the group is in the cloud, and the cloud gave no answer); address_of(camera id): its place on
+    this PC's hub, None when this PC is no hub now; ask(address): ``ask_camera``. Silent: also a camera nobody can ask.
+
+    The one rule (test_the_whole_table walks it); the first row that fits decides:
+
+    what is known                                              | what happens
+    -----------------------------------------------------------+---------------------------------------------------
+    the group's server holds a flight now                      | refuse, no camera is asked
+    a camera itself says: flown                                | refuse
+    a camera itself says: nobody                               | it may go, whatever was heard of it before
+    a camera answers and cannot say, or the question failed    | refuse
+    silent; its server heard it fly, then nothing              | refuse for who_flies.FLIGHT_S after that, then the next
+    silent; the cloud: flown or cannot tell, up to CLOUD_WORD_S| refuse
+    ... the same, and the cloud's clock is not known           | refuse
+    ... the cloud's word is older                              | it may go
+    silent; the cloud: nobody flies it, or no word at all      | it may go
+    the cloud did not answer, every camera here: nobody        | the group may go
+    the cloud did not answer, anything else                    | refuse
+    the cloud has no such group any more, or it never had one  | as above, without the cloud's word
+    """
     names = state.flying_names() if state is not None else ''
     if names:
         return flies_text(names)
     clouds = {c.get('id'): c for c in (group or {}).get('cameras') or []}
     cameras = {c['id']: c for c in (state.cameras() if state is not None else [])}
-    flown, answers = cloud_says(group), {}
+    lost = state.silent_flights() if state is not None else {}
+    flown, answers = cloud_says(group, now), {}
     name = {
         i: (clouds.get(i) or {}).get('name') or (cameras.get(i) or {}).get('name') or 'камера'
         for i in {**cameras, **clouds}
@@ -104,8 +141,16 @@ def why_not(state=None, group=None, address_of=None, ask=None) -> str:
         for thread in threads:
             thread.join()
     for i in name:
-        # its own «nobody» is newer than the cloud's word; silence is no word
-        if answers.get(i) is True or (flown.get(i) and answers.get(i) is not False):
+        if answers.get(i) is True:
             return flies_text(f'камера «{name[i]}»')
-    unknown = [i for i in name if i in answers and answers[i] is None]
-    return UNKNOWN.format(name[unknown[0]]) if unknown else ''
+    for i in name:
+        if i in answers and answers[i] is None:
+            return UNKNOWN.format(name[i])
+    for i, (who, left) in lost.items():
+        if answers.get(i) is not False:
+            return silent_text(who, left)
+    for i in name:
+        if flown.get(i) and answers.get(i) is not False:
+            return CLOUD_FLOWN.format(name[i]) + (ON_ITS_SERVER if state is not None else IN_A_DAY)
+    clear = bool(cameras) and all(answers.get(i) is False for i in cameras)
+    return UNREAD if unread and not clear else ''

@@ -4,6 +4,7 @@ import threading
 
 import pytest
 
+import who_flies
 from account import AccountRuntime
 from group_runtime import FLIGHTS_HEARD_S, SERVER_LATE_S, WHO_FLIES_WAIT_S
 from source_text import startup_text
@@ -130,6 +131,46 @@ def test_the_hub_knows_who_of_the_group_flies_and_when_it_cannot_know_yet(tmp_pa
     assert group.others_fly() == '', 'a member is no hub'
 
 
+def test_a_pilot_who_fell_silent_in_the_air_is_not_nobody_and_not_for_ever(tmp_path, monkeypatch):
+    """Review of PR 1098: 45 s after the last word of a flying station its group was deleted, its place taken away."""
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    group, _hub = wg_runtime(tmp_path, monkeypatch, account)
+    state, *_ = wg_group(tmp_path / 'g', monkeypatch)
+    now = [5000.0]
+    state.clock = lambda: now[0]
+    orel = orel_flies(state)
+    monkeypatch.setattr(group, '_state', state)
+    monkeypatch.setattr(type(account), 'mode', 'owner')
+    now[0] += 120
+    said = 'Орел летить або вже сів: зв’язку з ним немає. Натисніть ще раз після посадки або за 19 хв.'
+    assert group._others_text() == group.why_others() == said
+    assert group.others_fly() == '', 'the repair of the hub may be what brings him back'
+    account.othersFly = group.why_others
+    assert account.whyNotSwitch() == said
+    group.removeMember(orel)
+    assert group.leaveError == said and state.member(orel)
+    assert not state.remove(orel) and not state.remove_pilot('o@x.com') and state.silent_nodes() == {orel}
+    assert group._others_text(node=node(6)) == '', 'another station is not held by him'
+    state.flight(state.node_id, 'cam', False)
+    assert state.silent_nodes() == {orel}, 'only he himself says that he has landed'
+    state.flight(orel, 'cam', True)
+    now[0] += 120
+    state.flight(orel, 'cam', False)
+    assert group.why_others() == '' and state.silent_nodes() == set(), 'landed'
+    state.flight(orel, 'cam', True)
+    now[0] += who_flies.FLIGHT_S
+    assert group.why_others() == '' and state.remove(orel), 'not for ever'
+
+
+def test_the_cloud_does_not_take_a_silent_pilots_place_either():
+    from cloud_groups import hub_plan
+
+    on_hub = {'n1': {'wgKey': 'k', 'email': 'o@x.com'}}
+    assert hub_plan({}, on_hub)['remove'] == ['n1']
+    plan = hub_plan({}, on_hub, silent={'n1'})
+    assert plan['remove'] == [] and plan['wait'] == ['n1']
+
+
 def test_who_flies_is_said_while_the_group_is_being_changed(tmp_path, monkeypatch):
     """The group calls the hub under its lock and the hub asks this under its own: never the two waiting for each other."""
     state, *_ = wg_group(tmp_path, monkeypatch)
@@ -145,7 +186,7 @@ def test_who_flies_is_said_while_the_group_is_being_changed(tmp_path, monkeypatc
 def test_the_station_asks_the_group_before_an_update_and_before_the_tunnel():
     source = startup_text()
     assert 'wireguard_hub.others_fly = group.others_fly' in source
-    assert 'group.others_fly)' in source.split('addUpdateBlocker', 1)[1]
+    assert 'group.why_others)' in source.split('addUpdateBlocker', 1)[1]
 
 
 def test_a_flight_kept_over_a_restart_never_holds_longer_than_a_fresh_one(tmp_path, monkeypatch):

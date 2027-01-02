@@ -21,6 +21,7 @@ from pathlib import Path
 
 import invite_code
 import json_store
+import who_flies
 from json_store import read_json, write_bytes_atomic, write_json_atomic
 from plain_names import plain_name
 
@@ -621,7 +622,7 @@ class GroupServerState:
             nodes = [n for n, m in self.data['members'].items() if m.get('email') == email and m.get('role') != 'owner']
             if any(m.get('email') == email and m.get('role') == 'owner' for m in self.data['members'].values()):
                 return False
-            if self.flying_nodes().intersection(nodes):
+            if (self.flying_nodes() | self.silent_nodes()).intersection(nodes):
                 return False
             for node in nodes:
                 self.remove(node)
@@ -681,7 +682,7 @@ class GroupServerState:
         link goes over this hub; audit 2.1.48 F8): False, nothing changed."""
         with self.lock:
             member = self.data['members'].get(node)
-            if member is None or member.get('role') == 'owner' or node in self.flying_nodes():
+            if member is None or member.get('role') == 'owner' or node in self.flying_nodes() | self.silent_nodes():
                 return False
             hub = WIREGUARD_HUB
             if hub is not None:
@@ -955,8 +956,10 @@ class GroupServerState:
                 return 409, {'error': 'busy', 'flyingBy': current['callsign']}
             if active:
                 flights[camera_id] = {'node': node, 'callsign': member.get('callsign', ''), 'until': now + FLIGHT_HOLD}
-            else:
-                flights.pop(camera_id, None)
+            elif (
+                current and current.get('node') == node
+            ):  # another station's «I do not fly» is no landing of a silent one
+                flights.pop(camera_id)
             return 200, {'ok': True}
 
     # --- who may log in to the group's cameras (audit 2026-12-15, №5) -------------------
@@ -1123,6 +1126,29 @@ class GroupServerState:
         with self.lock:
             now = self.clock()
             return {f.get('node') for f in self.data.get('flights', {}).values() if f.get('until', 0) > now}
+
+    def silent_flights(self, email=None, node=None) -> dict:
+        """{camera: (who, seconds)}: a station of the group flew it, neither landed it nor was heard since (this PC
+        itself left out). Not known is not «nobody», and not for ever: as of every silent pilot (who_flies.FLIGHT_S).
+        No lock, as ``others_flying``: the screen's thread asks it too."""
+        if not self.data.get('created'):
+            return {}
+        out, now, members = {}, self.clock(), dict(self.data.get('members') or {})
+        for camera, flight in dict(self.data.get('flights') or {}).items():
+            n, until = flight.get('node'), flight.get('until', 0)
+            left = until - FLIGHT_HOLD + who_flies.FLIGHT_S - now
+            m = members.get(n) or {}
+            if n in (self.node_id, None) or until > now or left <= 0:
+                continue
+            if (node is None or n == node) and (email is None or m.get('email') == norm_email(email)):
+                out[camera] = (m.get('callsign') or m.get('stationName') or 'інша станція', left)
+        return out
+
+    def silent_nodes(self) -> set:
+        """The stations of ``silent_flights``: not taken off the hub until then either."""
+        with self.lock:
+            flights = self.data.get('flights') or {}
+            return {flights[camera].get('node') for camera in self.silent_flights()}
 
     def flying_names(self, email=None, node=None) -> str:
         """Who of the group flies now, except this PC itself ('' = nobody): all, one pilot's stations or one station."""

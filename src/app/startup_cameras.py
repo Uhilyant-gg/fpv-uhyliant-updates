@@ -369,7 +369,7 @@ def build(rt):
         # the hub, the group's server and the router's port go away with the station.
         return not (
             account.inFlight
-            or group.others_fly()
+            or group.why_others()
             or drone_armed()
             or rt.camera_flash.busy
             or any(camera_reflash.busy(item['id']) for item in d.items)
@@ -378,7 +378,7 @@ def build(rt):
     rt.restart_allowed = restart_allowed
     account.droneArmed = drone_armed
     account.droneSilent = armed_drone.silent
-    account.othersFly = group.others_fly
+    account.othersFly = group.why_others
     cloud = CloudAccount(
         account,
         StationData(account, d, s, camera_passwords, cloud_vault, invite=lambda: group.inviteCode),
@@ -468,7 +468,7 @@ def build(rt):
     d.deviceForgotten.connect(group.cloud_cameras.forgotten)
     # «Видалити акаунт назавжди»: this PC's part of the account's groups comes down with it.
     cloud.on_delete = group.leave_all_job
-    cloud.before_delete = group.other_groups_fly
+    cloud.before_delete, cloud.before_leave = group.account_flies, group.flies_now
     from starlink_runtime import StarlinkRuntime
 
     dish_shell = camera_passwords.shell_opener(ACCOUNT_DATA / 'camera_known_hosts')
@@ -909,5 +909,5 @@ def build(rt):
     # The camera would stay half written (O18); «working» is one step's state, both end by their own time limits.
     s.addUpdateBlocker('прошивається камера', lambda: rt.camera_flash.busy or camera_reflash.writing())
     # Their drone's link and the handover go over this PC (audit 2026-12-31, U1).
-    s.addUpdateBlocker('летить інша станція групи (або це ще перевіряється)', group.others_fly)
+    s.addUpdateBlocker('летить інша станція групи (або це ще перевіряється)', group.why_others)
     publish(rt, locals())

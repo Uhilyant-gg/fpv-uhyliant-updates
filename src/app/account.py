@@ -466,6 +466,8 @@ class AccountRuntime(QObject):
         who = self.othersFly()
         if who == '?':
             return 'Ще не відомо, чи хтось із групи летить через цей ПК. Спробуйте за хвилину.'
+        if who.endswith('.'):
+            return who  # a sentence already (group_runtime.why_others)
         return f'Зараз через цей ПК летить {who}. Спробуйте після посадки.' if who else ''
 
     @Slot(str, str, result=str)

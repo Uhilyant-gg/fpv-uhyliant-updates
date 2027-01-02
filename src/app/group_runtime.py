@@ -319,16 +319,28 @@ class GroupRuntime(QObject):
         wait = SERVER_LATE_S if self._serve and self._server is None else FLIGHTS_HEARD_S
         return '?' if self._clock() - self._listening_from < wait else ''
 
+    def why_others(self) -> str:
+        """others_fly, and the sentence about a pilot last heard flying who is silent now: a restart of this station, a
+        change of account or server waits for him too (not the hub's own repair, which may be what brings him back)."""
+        return self.others_fly() or self._silent_text()
+
+    def _silent_text(self, **who) -> str:
+        lost = self._state.silent_flights(**who) if self._account.mode == 'owner' else {}
+        return next((group_in_air.silent_text(*one) for one in lost.values()), '')
+
+    def _others_text(self, **who) -> str:
+        """Why nothing is taken off this PC's hub: somebody else of its own group flies, or may fly. Any thread."""
+        if self._account.mode != 'owner':
+            return ''
+        names = self._state.flying_names(**who)
+        if names:
+            return group_in_air.flies_text(names)
+        if self.others_fly() == '?':
+            return 'Ще не відомо, чи хтось із групи летить через цей ПК. Спробуйте за хвилину.'
+        return self._silent_text(**who)
+
     def _others_fly(self, **who) -> bool:
-        """Somebody else of this PC's own group flies: their drone's link goes over this hub, nothing is taken off it."""
-        names = self._state.flying_names(**who) if self._account.mode == 'owner' else ''
-        self._leave_error = (
-            group_in_air.flies_text(names)
-            if names
-            else 'Ще не відомо, чи хтось із групи летить через цей ПК. Спробуйте за хвилину.'
-            if self.others_fly() == '?'
-            else ''
-        )
+        self._leave_error = self._others_text(**who)
         if self._leave_error:
             self.changed.emit()
         return bool(self._leave_error)
@@ -336,21 +348,29 @@ class GroupRuntime(QObject):
     def _on_a_server(self):
         return any(s.get('id') == self._account.activeId for s in self._account.servers)
 
-    def _leave_in_worker(self, what, work, cloud=lambda: ''):
-        """cloud: the cloud's part, first. Without its «done» nothing is left on this PC either: the group would lose its
-        network, or go on with an owner who does not see it (2026-12-22)."""
+    def _began(self, members=True) -> str:
+        """Looked at again right before a step that cannot be undone: the questions before it take up to minutes. What
+        flies now: this pilot, or (members) a station over this hub; '' = nothing."""
+        if self._in_air():
+            return 'silent' if self._silent() else 'flight'
+        # Said also after the cloud's part, so not «нічого не змінено».
+        return self._others_text().replace(group_in_air.NOTHING, '') if members else ''
+
+    def _leave_in_worker(self, what, work, cloud=lambda: '', ask=lambda: '', members=True):
+        """ask: who flies, when that takes a while. cloud: the cloud's part, before this PC's. Without its «done» nothing
+        is left on this PC either: the group would lose its network, or go on with an owner who does not see it
+        (2026-12-22). members: this PC's own hub goes too."""
         self._leaving, self._leave_error = True, ''
         self.changed.emit()
 
         def job():
-            error = cloud()
-            if not error and self._in_air():
-                # it began meanwhile: this PC's network and list wait until the pilot asks again
-                error = 'silent' if self._silent() else 'flight'
+            error = 'failed'  # a question or the cloud's part broke off: nothing is done here
             try:
+                # It may begin meanwhile: this PC's network and list wait until the pilot asks again.
+                error = ask() or self._began(members) or cloud() or self._began(members)
                 if not error:
                     work()
-            except Exception:  # noqa: BLE001 - the account still changes: the group is left on this PC
+            except Exception:  # noqa: BLE001 - in work(): the account still changes, the group is left on this PC
                 pass
             finally:
                 self._left.emit(what, error)
@@ -360,9 +380,7 @@ class GroupRuntime(QObject):
     def _on_left(self, what, error):
         self._leaving = False
         if error:
-            named = self._silent() if error == 'silent' else ''
-            whole = str(error).endswith('.')  # a sentence already (group_in_air)
-            self._leave_error = named + '.' if named else error if whole else cloud_groups.leave_text(error)
+            self._leave_error = self._sentence(error)
             if self.cloud is not None:
                 self.cloud.refresh()  # whose the group is may be the reason
         elif what.startswith('other:'):
@@ -371,6 +389,11 @@ class GroupRuntime(QObject):
         elif not (self._account.leaveCurrent() if what == 'current' else self._account.leave_all()):
             self._leave_error = 'Не вдалося вийти з групи. Спробуйте ще раз.'
         self.changed.emit()
+
+    def _sentence(self, error) -> str:
+        named = self._silent() if error == 'silent' else ''
+        whole = str(error).endswith('.')  # a sentence already (group_in_air)
+        return named + '.' if named else error if whole else cloud_groups.leave_text(error)
 
     def _saved(self, server_id):
         """(a server of this station, its cloud group or '')."""
@@ -447,25 +470,25 @@ class GroupRuntime(QObject):
         if not server_id or server_id == self._account.activeId or not s:
             return False
         own = s.get('mode') == 'owner'
-        state = GroupServerState(self._path_for(server_id), vault=self._vault) if own else None
         action = self.leaveInfo(server_id)['action'] if gid else ''
         if gid and not action:
             return False
         if not gid and not own:
             return self._account.remove_other(server_id)
         leave = self.cloud.leave_job(gid, action) if gid else lambda: ''
-        asked = (
-            own or action == 'delete'
-        )  # a member who leaves takes nobody's place: the group's server waits by itself
+        path, states = self._path_for(server_id), []
+
+        def ask():
+            if own:
+                states.append(GroupServerState(path, vault=self._vault))  # files and the key store: not on the screen's
+            # a member who leaves takes nobody's place: the group's server waits by itself
+            return self._other_group_flies(states[0] if own else None, gid) if own or action == 'delete' else ''
 
         def work():
-            if own:
+            for state in states:
                 state.delete_group(lobby=False)
 
-        def cloud():
-            return (self._other_group_flies(state, gid) if asked else '') or leave()
-
-        self._leave_in_worker('other:' + server_id, work, cloud)
+        self._leave_in_worker('other:' + server_id, work, leave, ask, members=False)
         return True
 
     def _other_group_flies(self, state, gid) -> str:
@@ -474,8 +497,28 @@ class GroupRuntime(QObject):
         # While this PC is a member of another group its own hub is down: nobody flies over it, and its addresses are
         # other cameras'.
         mine = hub is not None and not hub.member_now()
-        group = self.cloud.read_now(gid) if gid else None
-        return group_in_air.why_not(state, group, hub.address_of if mine else None, self.ask_camera)
+        group, now = self.cloud.read_now(gid) if gid else (None, None)
+        where = hub.address_of if mine else None
+        return group_in_air.why_not(state, group, where, self.ask_camera, now, unread=bool(gid) and group is None)
+
+    def account_flies(self) -> str:
+        """Before «Видалити акаунт назавжди», right at the step: why not now, '' = nobody flies in any of its groups. Also
+        in those this PC is only a member of, or not in at all: with the account the group, or the server on its other PC,
+        goes. Blocking: a worker thread."""
+        why = self.other_groups_fly()
+        if not why and self.cloud is not None and self.cloud.available:
+            # Asked already, or the one whose server runs here: its own word is the newest (_began).
+            asked = [self._saved(s['id'])[1] for s in list(self._account.servers) if s['mode'] == 'owner']
+            groups = self.cloud.own_now(asked)
+            if groups is None:
+                return group_in_air.UNREAD
+            why = next(filter(None, (group_in_air.why_not(group=group, now=now) for group, now in groups)), '')
+        return why or self.flies_now()
+
+    def flies_now(self) -> str:
+        """``_began`` as a sentence, for the account's own steps (cloud_runtime)."""
+        began = self._began()
+        return self._sentence(began) if began else ''
 
     def other_groups_fly(self) -> str:
         """... the same for every own group of this account that the station is not on: before all of them go."""
@@ -496,7 +539,7 @@ class GroupRuntime(QObject):
             return False
         if self._others_fly():
             return True
-        self._leave_in_worker('all', self.leave_all_job(), self.other_groups_fly)
+        self._leave_in_worker('all', self.leave_all_job(), ask=self.other_groups_fly)
         return True
 
     def leave_all_job(self):
