@@ -1408,11 +1408,12 @@ def test_the_closed_window_ends_the_wait_and_nothing_is_written(bench, tmp_path,
 
     def close(waited):
         if waited == 20:
-            assert jobs[-1].waiting("c1") and jobs[-1].give_up("c1")
+            assert jobs[-1].waiting("c1") and not jobs[-1].ending("c1")
+            assert jobs[-1].give_up("c1") and jobs[-1].ending("c1")
 
     done, said, seconds, _ = waited_work(bench, tmp_path, monkeypatch, cam, c, work, close)
     assert not done and seconds == 20 and said == camera_reflash.TEXT["closed"]
-    assert not jobs[-1].waiting("c1") and not jobs[-1].give_up("c1")
+    assert not jobs[-1].waiting("c1") and not jobs[-1].give_up("c1") and not jobs[-1].ending("c1")
 
 
 @pytest.mark.parametrize("work", ("restart", "confirmed"))

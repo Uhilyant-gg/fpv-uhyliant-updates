@@ -307,6 +307,7 @@ class CameraReflash(QObject):
         self.flown_unsure = lambda device_id: False
         self._waits_lock = threading.Lock()
         self._waits = {}  # device -> threading.Event: waits for the word with nothing begun on the camera, set = given up
+        self._given_up = set()  # devices whose flash was given up in that wait and has not ended yet (_finish)
         # camera_agent.note_flown: ... as the camera's own note says in the login of the work; None = not known yet.
         self.note_flown = lambda device_id, session, **_own: who_flies.says_flown(session, self._station())
         # The virtual camera's own test firmware (virtual_camera_link), official or ours: test_package(host, ours).
@@ -366,7 +367,12 @@ class CameraReflash(QObject):
             over = self._waits.get(device_id)
             if over is not None:
                 over.set()
+                self._given_up.add(device_id)
         return over is not None
+
+    def ending(self, device_id) -> bool:
+        """The flash was given up (give_up) and only ends now: nothing is written, a new one can start in a moment."""
+        return device_id in self._given_up
 
     def _known_flown(self, device_id) -> bool:
         return self.flown_by_other(device_id) and not self.flown_unsure(device_id)
@@ -1112,6 +1118,7 @@ class CameraReflash(QObject):
         return {"state": "failed", "text": TEXT["refused" + later] + _reason(log)}
 
     def _finish(self, device_id, result):
+        self._given_up.discard(device_id)
         self._states[device_id] = dict(result)
         camera_journal.restart_ends(device_id, clock=self._clock)
         if result.get("copies") and self.copies is not None:

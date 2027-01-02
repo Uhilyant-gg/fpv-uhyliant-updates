@@ -69,6 +69,8 @@ class Reflash(QObject):
         self.job, self.started, self.keep, self.no_backup = {}, [], False, False
 
     def start(self, did, keep=False, no_backup=False, *, ground):
+        if self.busy(did):
+            return
         self.started.append(did)
         self.keep, self.no_backup = keep, no_backup
         self.job = {"state": "working", "text": "Передаю прошивку на камеру…"}
@@ -86,6 +88,9 @@ class Reflash(QObject):
     def give_up(self, did):
         self.given_up = did
         return True
+
+    def ending(self, did):
+        return self.busy(did) and getattr(self, "given_up", "") == did
 
     def finish(self, **job):
         self.job = job
@@ -884,32 +889,48 @@ def test_a_camera_that_has_just_started_is_not_refused_and_the_wait_is_told():
     assert add.phase == "confirm"
 
 
-def test_update_pressed_while_the_closed_one_still_ends_starts_after_it():
-    """Review of c9a8b11a, 3: it started nothing, and the old one's end was shown as its failure."""
+def test_update_pressed_while_the_closed_one_still_ends_says_to_press_again():
+    """Review of c9a8b11a, 3, and of 7fd42c19: it starts nothing, by itself neither, and the old end is not its failure."""
     add, _devices, _prepare, reflash, _now = make_update()
-    who, closed = (camera_add.camera_reflash.TEXT[x] for x in ("who-flies", "closed"))
+    add.update("c1")
+    add.confirm()
+    reflash.finish(state="working", step="send", text=camera_add.camera_reflash.TEXT["who-flies"])
+    add.close()
+    add.update("c1")
+    assert add.text.startswith(camera_add.UPDATE_TEXT)
+    add.confirm()
+    assert reflash.started == ["c1"] and add.phase == "confirm" and add.closeNote == ""
+    assert add.text.startswith(camera_add.STILL_ENDS) and "натисніть ще раз" in add.text
+    assert camera_add.UPDATE_TEXT in add.text, "what must be done before it is still said"
+    reflash.finish(state="failed", text=camera_add.camera_reflash.TEXT["closed"])
+    assert reflash.started == ["c1"] and add.phase == "confirm", "no flash without a press"
+    add.confirm()
+    assert reflash.started == ["c1", "c1"] and add.phase == "flash"
+    assert add.closeNote == camera_add.CLOSE_NOTE[True]
 
-    def closes_in_the_wait():
+
+@pytest.mark.parametrize("job", ("the standard firmware", "an update with its window hidden"))
+def test_update_pressed_while_a_flash_really_runs_follows_it(job):
+    """Review of 7fd42c19: it said «Ще нічого не прошивається», and a second flash began by itself after the first."""
+    add, devices, prepare, reflash, _now = make_update()
+    mine = ["c1"] if job.startswith("an update") else []
+    if mine:
         add.update("c1")
         add.confirm()
-        reflash.finish(state="working", step="send", text=who)
         add.close()
-
-    closes_in_the_wait()
+        devices.items.append({**devices.items[0], "id": "c2", "host": "192.168.1.11"})
+        add.update("c2")
+        assert add.phase == "confirm"
+        add.close()
+    else:
+        reflash.finish(state="working", step="send", text="Завантажую стандартну прошивку OpenIPC…", stock=True)
     add.update("c1")
     add.confirm()
-    assert reflash.started == ["c1"] and add.phase == "flash" and add.closeNote == camera_add.CLOSE_WAIT
-    reflash.finish(state="failed", text=closed)
-    assert reflash.started == ["c1", "c1"] and add.phase == "flash" and add._reason == ""
+    assert reflash.started == mine and add.phase == "flash" and add.closeNote == camera_add.CLOSE_NOTE[True]
+    add.close()
+    assert not hasattr(reflash, "given_up") and add.phase == "flash" and add.updating, "the job is not forgotten"
     reflash.finish(state="done", text="")
-    assert add.phase == "reboot"
-    add, _devices, _prepare, reflash, _now = make_update()
-    closes_in_the_wait()
-    add.update("c1")
-    add.confirm()
-    add.close()  # closed again before that one could begin
-    reflash.finish(state="failed", text=closed)
-    assert reflash.started == ["c1"] and add.phase == "" and not add.shown
+    assert reflash.started == mine and add.phase == "reboot" and prepare.driven == ["c1"]
 
 
 def test_closing_the_window_of_a_flash_that_runs_stops_nothing():
