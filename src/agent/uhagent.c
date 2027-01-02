@@ -399,8 +399,11 @@ static int th_gives(void) {
     if (!usb_th_on || th_level <= 0 || th_shared()) return 0;
     return !th_big || au_kbps <= lim_min_k;
 }
+static int one_was = 0, two_was = 0;    /* each camera's highest in the last second judged... */
+static int th_keep1 = 0, th_keep2 = 0;  /* ...and before the limit being climbed to was raised (th_two; 0 = none) */
 /* An outage takes the second stream down: what it goes back to, and the main video's proven rate before it. */
 static void th_outage(void) {
+    th_keep1 = 0;
     if (th_shared()) return;  /* it is in the total */
     if (th_level > th_back) th_back = th_level;
     if (au_good_k > th_main) th_main = au_good_k;
@@ -973,7 +976,7 @@ static long uptime_whole(void) {
 }
 
 /* ---- Is the drone armed? (direct tunnels, PR 3) -----------------------------------------------------------------
- * Read out of the flight controller's data the agent carries anyway, never asked for by the agent itself:
+ * Read out of the flight controller's data the agent carries anyway, never asked for just for this:
  *   MSP      the answers to MSP_STATUS (101) and MSP_STATUS_EX (150): flightModeFlags bit 0, the ARM box, which
  *            Betaflight and INAV always put first (the station's own rule, msp_runtime.py);
  *   MAVLink  the HEARTBEAT of the vehicle (the first sender whose autopilot is not «invalid», as the station's
@@ -1020,6 +1023,15 @@ static int armed_msp(const uint8_t *p, int n, int64_t now) {
     return total;
 }
 
+/* The messages the station's data come from, and how often an ArduPilot that sends none of them is asked for each
+ * (mav_streams_tick): about 1 KB/s together, 0,4 KB/s on a slow line (each once a second). */
+static struct { uint16_t id, every_ms; int64_t seen_ms, asked_ms; int asked; } mav_streams[] = {
+    {1, 500}, {33, 250}, {30, 100}, {24, 500}, {74, 250}, {65, 250}, {147, 1000},
+};  /* SYS_STATUS, GLOBAL_POSITION_INT, ATTITUDE, GPS_RAW_INT, VFR_HUD, RC_CHANNELS, BATTERY_STATUS */
+#define MAV_STREAMS_N ((int)(sizeof mav_streams / sizeof mav_streams[0]))
+static int mav_ardupilot = 0;  /* the vehicle's heartbeat names ArduPilot */
+static int mav_others = 0;     /* another vehicle was heard on this port too (a shared telemetry radio): which is ours? */
+
 static int armed_mav(const uint8_t *p, int n, int64_t now) {
     int v2 = p[0] == 0xFD, head = v2 ? 10 : 6;
     if (n < head) return 0;
@@ -1037,11 +1049,16 @@ static int armed_mav(const uint8_t *p, int n, int64_t now) {
         memcpy(beat, p + head, len < 9 ? (size_t)len : 9);
         int sys = p[v2 ? 5 : 3], comp = p[v2 ? 6 : 4];
         if (arm_sys < 0 && beat[5] != 8) { arm_sys = sys; arm_comp = comp; }
+        if (beat[5] != 8 && (sys != arm_sys || comp != arm_comp)) mav_others = 1;
         if (sys == arm_sys && comp == arm_comp) {
             armed_last = beat[6] & 0x80 ? 1 : 0;
             armed_ms = now;
             armed_word = 1;
+            mav_ardupilot = beat[5] == 3;
         }
+    } else if (p[v2 ? 5 : 3] == arm_sys) {
+        for (int i = 0; i < MAV_STREAMS_N; i++)
+            if (mav_streams[i].id == id) { mav_streams[i].seen_ms = now; mav_streams[i].asked = 0; }
     }
     return total;
 }
@@ -2070,6 +2087,47 @@ static void rc_line_took(int bytes) {
     rc_line_us += (int64_t)bytes * 10 * 1000000 / rc_baud;
 }
 
+/* An ArduPilot whose telemetry rates are 0 (SRn_*) sends nothing but heartbeats: no battery, height or GPS. Each message
+ * of mav_streams that did not come for MAV_MISS_MS while its heartbeats do is asked for with COMMAND_LONG (76)
+ * MAV_CMD_SET_MESSAGE_INTERVAL (511): for this port only and until the controller is switched off; no parameter is
+ * written (REQUEST_DATA_STREAM may save the rates). What comes already, at its own rate or the one a pilot's ground
+ * station set, is never touched. One question (44 bytes) a second and never while the line still carries a frame: the
+ * channels may share it. Only with one vehicle on the port: the controller may pass on another aircraft's heartbeats from
+ * its telemetry radio, and nothing is ever written to a foreign one. MAV_ASKS times without an answer (an old version): no more, until the port is read anew. */
+#define MAV_MISS_MS 5000
+#define MAV_ASK_EVERY_MS 1000
+#define MAV_ASK_AGAIN_MS 10000
+#define MAV_ASKS 3
+
+static void mav_streams_tick(int64_t now) {
+    static int64_t since = -1, asked_ms = 0;
+    if (!mavlink || !fc_watch(now) || !mav_ardupilot || mav_others || armed_now(now) < 0) { since = -1; return; }
+    if (since < 0) {
+        since = now;
+        for (int i = 0; i < MAV_STREAMS_N; i++) mav_streams[i].asked = 0;
+    }
+    if (now - asked_ms < MAV_ASK_EVERY_MS || (!strcmp(rc_path, port) && now_us() < rc_line_us)) return;
+    for (int i = 0; i < MAV_STREAMS_N; i++) {
+        int64_t from = mav_streams[i].seen_ms > since ? mav_streams[i].seen_ms : since;
+        if (now - from < MAV_MISS_MS || mav_streams[i].asked >= MAV_ASKS ||
+            (mav_streams[i].asked && now - mav_streams[i].asked_ms < MAV_ASK_AGAIN_MS)) continue;
+        int every = baud < 57600 ? 1000 : mav_streams[i].every_ms;
+        float what[2] = {(float)mav_streams[i].id, (float)every * 1000.0f};
+        uint8_t f[12 + 32] = {0xFD, 32, 0, 0, mav_seq++, 255, 190, 76, 0, 0};  /* from a ground station */
+        memcpy(f + 10, what, sizeof what);
+        f[10 + 28] = 511 & 0xff; f[10 + 29] = 511 >> 8;
+        f[10 + 30] = (uint8_t)arm_sys; f[10 + 31] = (uint8_t)arm_comp;
+        uint16_t crc = 0xFFFF;
+        for (int k = 1; k < 10 + 32; k++) crc_acc(f[k], &crc);
+        crc_acc(152, &crc);  /* CRC_EXTRA of COMMAND_LONG */
+        f[42] = crc & 0xff; f[43] = crc >> 8;
+        asked_ms = mav_streams[i].asked_ms = now;
+        mav_streams[i].asked++;
+        if (write(fc_fd, f, sizeof f) == (ssize_t)sizeof f && !strcmp(rc_path, port)) rc_line_took((int)sizeof f);
+        return;
+    }
+}
+
 /* The station's MSP questions: each id checked against the read-only list; the frame is built here, no payload. On a
  * MAVLink port: only the parameter reads above. */
 static void fc_ask(const uint8_t *values, int count, int64_t now) {
@@ -2212,9 +2270,11 @@ static void rc_stopped(void) {
  * The hold is the time of the pilot whose channels these are. A pilot change: the former pilot's sticks live on until
  * the new pilot's first channels, for the former pilot's own hold (hold_cap_ms), whatever time the new one brings: a longer
  * one does not prolong them, a shorter one does not cut them off in the moment of the change. From the new pilot's
- * first channels its own time counts, said in its claim (pilot_to). */
+ * first channels its own time counts, said in its claim (pilot_to). The giver of the kept sticks the pilot again, still
+ * without new ones: a shorter time it says now is theirs too (held_own), a longer one never. */
 static int64_t failed_frame_ms = -1; /* last_frame_ms of the channels whose time ended */
 static int hold_cap_ms = -1;         /* >= 0: the hold of the pilot whose channels these are (hold_ms is the new one's already) */
+static char held_id[SLOT_ID + 1] = ""; /* …and that pilot */
 
 static int state_at(int64_t now) {
     if (last_frame_ms < 0) return ST_IDLE;
@@ -2225,6 +2285,10 @@ static int state_at(int64_t now) {
     if (failsafe == FS_HOLD && age <= timeout_ms + hold) return ST_HOLD;
     failed_frame_ms = last_frame_ms;
     return ST_FAILSAFE;
+}
+
+static void held_own(void) {
+    if (hold_cap_ms > hold_ms && held_id[0] && !strcmp(held_id, slots[pilot].id)) hold_cap_ms = hold_ms;
 }
 
 /* ---- video presets and «Авто» on the camera (owner, 2026-12-09, roadmap items 5 and 6) ---------------------------
@@ -2748,8 +2812,24 @@ static int tot_heat(int total) {
     int most = one_high() > pip_full ? one_high() : pip_full;
     return th_shared() && heat_level > 0 && total > most ? most : total;
 }
+static int th_part(int total, int high1, int high2) {
+    return th_split(total, th_big, lim_min_k, high1, two_low(), high2);
+}
+/* While the total climbs after a raised limit (au_raise, and the moment before its first second) camera 2 keeps what it
+ * had: the division by the former highest limits is its least, the growth is camera 1's. Divided by the new ones at once,
+ * camera 1 took the whole total and camera 2 fell to its lowest till the total had climbed (trial 2.1.54-rc1). Any bad
+ * second, an outage or a hot chip: the usual division. */
 static int th_two(int total) {
-    return th_shared() ? th_split(total, th_big, lim_min_k, one_high(), two_low(), pip_full) : 0;
+    if (!th_shared()) return 0;
+    int part = th_part(total, one_high(), pip_full), h1 = au_raise ? th_keep1 : 0, h2 = th_keep2;
+    if (!au_raise && au_high_was > 0 && tot_high() > au_high_was && au_kbps >= au_high_was) { h1 = one_was; h2 = two_was; }
+    if (h1 <= 0 || heat_level > 0) return part;
+    if (h1 < lim_min_k) h1 = lim_min_k;
+    if (h1 > one_high()) h1 = one_high();
+    if (h2 < two_low()) h2 = two_low();
+    if (h2 > pip_full) h2 = pip_full;
+    int kept = th_part(total, h1, h2);
+    return kept > part ? kept : part;
 }
 static int round64(double kbps) { return (int)((kbps / 64.0) + 0.5) * 64; }
 
@@ -2830,7 +2910,9 @@ static void au_start(int kbps, int fps, int w, int h) {
     au_fps = fps_ceiling(au_kbps, lim_min_f, fhigh);
     au_bad = au_good = 0;
     au_high_was = high;
-    au_raise = au_raise_from = 0;
+    au_raise = au_raise_from = th_keep1 = 0;
+    one_was = one_high();
+    two_was = pip_full;
     au_clean_run = au_episode_short = au_trip = au_trip_n = au_row = au_row_steps = 0;
     au_reason = AR_START; au_why = 0; au_trend = 0;
     au_fast = 1;
@@ -2972,11 +3054,14 @@ static void au_second(int w, int h) {
     }
     if (why && !back) au_fast = au_raise = 0;  /* the quick climb ends at the first bad second */
     if (high > au_high_was && au_high_was > 0 && au_kbps >= au_high_was && !why) {
+        if (!au_raise) { th_keep1 = one_was; th_keep2 = two_was; }
         au_fast = au_raise = 1;
         au_raise_from = 0;
         au_target = au_good_k;
     }
     au_high_was = high;
+    one_was = one_high();
+    two_was = pip_full;
     if (!au_fast) au_raise = 0;
     /* The pilot may have moved the limits: inside them at once. */
     int k0 = au_kbps, f0 = au_fps;
@@ -3843,6 +3928,7 @@ static void pilot_to(int s, const char *why, const uint8_t *b, int count) {
     else if (hold_ms > HOLD_UNSAID_MS)
         hold_ms = HOLD_UNSAID_MS;
     pilot = s;
+    if (count >= 1) held_own();
     offer_to = -1;
     pilot_changes++;
     /* The new pilot was silent as a pilot until now: its silence counts from here (no takeover right after). */
@@ -4104,6 +4190,11 @@ static size_t slot_text(char *out, size_t cap, int64_t now, int fresh) {
     if (n > 0 && used + (size_t)n < cap) used += (size_t)n;
     if (take_nonce[0]) {
         n = snprintf(out + used, cap - used, "uh_take %s\n", take_nonce);
+        if (n > 0 && used + (size_t)n < cap) used += (size_t)n;
+    }
+    /* «uh_held»: the sticks going out now are still the former pilot's, for so long at most (hold_cap_ms). */
+    if (hold_cap_ms >= 0 && last_frame_ms >= 0 && last_frame_ms != failed_frame_ms) {
+        n = snprintf(out + used, cap - used, "uh_held %d\n", hold_cap_ms);
         if (n > 0 && used + (size_t)n < cap) used += (size_t)n;
     }
     for (int i = 0; i < SLOT_MAX; i++) {
@@ -4457,6 +4548,7 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         if (control) steered = 1;
         failed_frame_ms = -1;
         hold_cap_ms = -1;
+        memcpy(held_id, slots[pilot].id, sizeof held_id);
         frames++;
     } else if (b[3] == 2) {
         heard_note(now);
@@ -4486,6 +4578,7 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
             int h = b[9 + 22] | b[9 + 23] << 8;
             (void)state_at(now);  /* a hold that has ended is ended before the time changes */
             hold_ms = hold_of(h, count >= 14 ? (int64_t)(b[9 + 26] | b[9 + 27] << 8) * 100 : -1);
+            held_own();
         }
         roam_note(from, fromlen, now);  /* signed and new: a path to the station that works */
         if (count >= 13 && !boot_quiet(now)) follow_request(from, b[9 + 24] | b[9 + 25] << 8, now);
@@ -5228,6 +5321,7 @@ int main(int argc, char **argv) {
             fc_flush(sock);
         }
         if (fc_fd >= 0 && !fc_reading(now)) fc_keep(sock, now);
+        mav_streams_tick(now);
         if (now < next) continue;
         /* 50 times a second only while the channels may go out or the spares' groups need closing; else 20. */
         int tick = control || fec_pct > 0 ? TICK_MS : IDLE_TICK_MS;
