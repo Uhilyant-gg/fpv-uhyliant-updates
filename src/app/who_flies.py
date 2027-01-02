@@ -15,6 +15,7 @@ import threading
 import time
 from dataclasses import dataclass
 
+from camera_agent_wire import ANSWER_MAX_AGE
 from camera_outgoing import PILOT_FRESH_S, PILOT_NOTE
 
 WAIT_S = 12  # the longest wait for the word, from when the camera became reachable
@@ -48,6 +49,18 @@ def flies(armed, heard, screen_open, steered=False) -> bool:
     (None: CRSF, or MSP, which the silent pilot was the one to ask); else a station that is heard flies while it steers
     or has its flight screen open (only its home screen pauses the video)."""
     return armed is True or bool((armed is None and steered) or (heard and (steered or screen_open)))
+
+
+def holds(agent, camera):
+    """Does this station hold the controls of ``camera``, as the camera's own agent has said just now (camera_agent)?
+    True: it names this station its pilot. False: this station only reads it, another one is named. None: not known: no
+    fresh answer, an older agent that names nobody, or the one the camera's image starts (it names who prepared it)."""
+    named = agent._pilot().get("id") if camera and camera == agent._device and not agent._boot_agent else None
+    if not named or time.monotonic() - agent._status_at > ANSWER_MAX_AGE:
+        return None
+    if named == agent.own_id():
+        return True if agent.pilot_here(camera) else None
+    return False if agent._reader and not agent._enabled else None
 
 
 def _said(text) -> dict:

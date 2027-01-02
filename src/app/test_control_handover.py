@@ -1373,6 +1373,34 @@ def test_the_pilot_hands_the_drone_over_and_the_other_station_accepts(tmp_path):
     assert a.reports.written[0][2]["control"]["pilotNow"] == {"station": "ПК Б", "pilot": "Пілот Б"}
 
 
+def test_each_station_says_to_its_group_who_holds_the_controls(tmp_path):
+    """The group's server takes it from this word, not from who opened the camera first."""
+    _world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
+    assert (who_flies.holds(a, "cam"), who_flies.holds(b, "cam")) == (True, False)
+    assert who_flies.holds(a, "other") is who_flies.holds(a, "") is None
+    a.offerTo(ca.owner_of(b"b" * 32))
+    for agent in (b, a):
+        agent._ask_status()
+        agent._read_answers()
+    b.acceptOffer()
+    b._read_answers()
+    b._send()
+    for agent in (b, a):
+        agent._ask_status()
+        agent._read_answers()
+    assert (who_flies.holds(a, "cam"), who_flies.holds(b, "cam")) == (False, True)
+    # Not known is neither: the agent the camera's image starts, an older one that names nobody, an old answer.
+    for agent in (a, b):
+        agent._boot_agent = True
+        assert who_flies.holds(agent, "cam") is None
+        agent._boot_agent = False
+        status, agent._status = agent._status, {**agent._status, "slots": {}}
+        assert who_flies.holds(agent, "cam") is None
+        agent._status = status
+        agent._status_at -= ca.ANSWER_MAX_AGE + 1
+        assert who_flies.holds(agent, "cam") is None
+
+
 def test_an_unanswered_offer_leaves_the_drone_where_it_is(tmp_path):
     world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
     a.offerTo(ca.owner_of(b"b" * 32))
