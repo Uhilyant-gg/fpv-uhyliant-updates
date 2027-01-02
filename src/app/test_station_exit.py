@@ -369,14 +369,15 @@ def test_the_old_station_sees_whether_the_new_one_came_to_the_lock():
         ("station_exit.at_the_lock(old); os._exit(7)", None),
         ("station_exit.at_the_lock(old); time.sleep(60)", None),
     ):
-        look, new = station_exit.NewStation(), begun(what)
-        try:
-            began = time.monotonic()
-            assert look.ended(new.pid) == ended, what
-            assert time.monotonic() - began < 20, "a new one that came is not waited for"
-        finally:
-            new.kill()
-            new.wait()
+        with station_exit.NewStation() as look:
+            new = begun(what)
+            try:
+                began = time.monotonic()
+                assert look.ended(new.pid) == ended, what
+                assert time.monotonic() - began < 20, "a new one that came is not waited for"
+            finally:
+                new.kill()
+                new.wait()
 
 
 @only_windows
@@ -402,6 +403,7 @@ def test_a_new_station_that_still_loads_is_neither_given_up_nor_started_twice():
 
     clock, dies = [0.0], 35.0
     look = station_exit.NewStation()
+    look.__exit__()
     look._kernel, look._sign = Kernel(), 9
     assert look.ended(77, clock=lambda: clock[0]) == 0, "seen also after 35 s"
     clock, dies = [0.0], 1e9
@@ -441,6 +443,29 @@ def test_a_journal_that_cannot_be_written_does_not_hold_the_restart(tmp_path, mo
         for process in new:
             process.kill()
             process.wait()
+
+
+@only_windows
+def test_the_sign_of_one_restart_is_not_seen_by_the_next(monkeypatch):
+    """Named by the process: an open one from before would say «came» for a new station that has died."""
+    from PySide6.QtCore import QProcess
+
+    monkeypatch.setattr(QProcess, "startDetached", lambda *_: (True, 7))
+    assert station_exit.start_again([], None, ended=lambda pid: station_exit.at_the_lock(os.getpid()))
+    with station_exit.NewStation() as look:
+        new = begun("os._exit(7)")
+        new.wait()
+        assert look.ended(new.pid) == 7
+
+
+@pytest.mark.parametrize("restart", [True, False])
+def test_a_restart_whose_first_modules_do_not_load_ends_at_once(restart):
+    """Before main(): the error window would keep the process, and the old station waits for it."""
+    code = "import sys; sys.modules['app_paths'] = None\nimport main"
+    env = {k: v for k, v in os.environ.items() if k != station_exit.RESTARTED_FROM}
+    env |= {station_exit.RESTARTED_FROM: "512"} if restart else {}
+    done = subprocess.run([sys.executable, "-c", code], cwd=HERE, env=env, capture_output=True, text=True)
+    assert (done.returncode, "ModuleNotFoundError" in done.stderr) == ((2, False) if restart else (1, True))
 
 
 def test_the_sign_is_given_directly_before_the_lock():
