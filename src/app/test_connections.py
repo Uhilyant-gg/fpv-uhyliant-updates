@@ -505,7 +505,7 @@ def test_failed_setup_is_retried_later_and_shown_on_the_card(setup_runtime):
     rt.select("c1", "static")
     rt.refresh()  # the camera answers on the local network: told to send to «Адреса станції»
     assert rt.calls == [("192.168.1.10", "93.170.12.5", 5600)]
-    assert rt.statuses["c1"]["static"]["label"] == "потрібен пароль камери"
+    assert rt.statuses["c1"]["static"]["label"] == "станція не може увійти на камеру"
     rt.refresh()
     assert len(rt.calls) == 1, "no immediate retry"
     rt.clock.now += 61
@@ -561,6 +561,7 @@ def test_waybeam_still_starting_is_tried_every_two_seconds_then_the_usual_minute
 def test_a_camera_another_station_has_is_asked_again_within_seconds_then_every_minute(setup_runtime):
     """After a power-on the agent names the former pilot for its first 20 s; the minute's wait was a minute without video."""
     rt = setup_runtime
+    rt._devices.activeId = "c1"  # open in the flight screen
     rt.result = {"state": "foreign", "message": "інша станція"}
     rt.refresh()
     rt.clock.now += 2
@@ -580,6 +581,104 @@ def test_a_camera_another_station_has_is_asked_again_within_seconds_then_every_m
     rt.clock.now += cr.SETUP_FOREIGN_RETRY_S + 0.1
     rt.refresh()
     assert len(rt.calls) == tries + 2 and rt.cameraSetup["c1"]["state"] == "configured"
+
+
+def test_on_the_home_screen_a_refused_camera_is_not_logged_into_every_5_s(setup_runtime, monkeypatch):
+    """Bench 2.1.54-rc14: another station flies it, each look of this one is a login the pilot's video pays for."""
+    import camera_journal
+
+    rt = setup_runtime
+    rt.result = {"state": "foreign", "message": "інша станція"}
+    rt.refresh()
+    for _ in range(10):
+        rt.clock.now += cr.SETUP_FOREIGN_RETRY_S
+        rt.refresh()
+    assert len(rt.calls) == 1
+    rt._devices.activeId = "c1"  # opened here: it cannot wait for the minute to pass
+    rt.auto_tick()
+    assert len(rt.calls) == 2
+    rt.auto_tick()
+    assert len(rt.calls) == 2
+    rt.clock.now += cr.SETUP_FOREIGN_RETRY_S
+    rt.refresh()
+    assert len(rt.calls) == 3
+    rt._devices.activeId = ""
+    monkeypatch.setattr(camera_journal, "device_agent_alive", lambda d: True)
+    monkeypatch.setattr(camera_journal, "device_up_for", lambda d, s: s < 15)
+    rt.clock.now += cr.SETUP_FOREIGN_RETRY_S
+    rt.refresh()
+    assert len(rt.calls) == 4, "just powered on: its agent names the former pilot for some seconds"
+
+
+def test_a_camera_left_alone_gets_its_address_as_soon_as_it_is_free(setup_runtime):
+    rt = setup_runtime
+    looks, alone = [], [True]
+    rt._camera_inspect = lambda host: looks.append(host) or {"state": "failed"}
+    rt.leave_alone = lambda device_id: alone[0]
+    for _ in range(4):
+        rt.refresh()
+        rt.auto_tick()
+        rt.clock.now += 5
+    assert rt.calls == [] and looks == []
+    alone[0] = False
+    rt.auto_tick()
+    assert len(rt.calls) == 1, "at the next look (0.5 s), not at the 5 s round"
+    rt.refresh()
+    assert len(looks) == 1
+
+
+def test_who_flies_is_asked_only_when_the_station_has_something_to_log_in_for(setup_runtime):
+    """The question may cost the camera a login of its own: at home it must not become one every 30 s (PR 1089)."""
+    rt = setup_runtime
+    looks, asked = [], []
+    rt._camera_inspect = lambda host: looks.append(host) or {"state": "failed"}
+    rt.leave_alone = lambda device_id: bool(asked.append(device_id))
+    rt.refresh()
+    done = (len(rt.calls), len(looks))
+    assert done == (1, 1) and len(asked) == 2
+    for _ in range(4):
+        rt.clock.now += 1
+        rt._note_packet(5600)
+        rt.auto_tick()
+    assert (len(rt.calls), len(looks)) == done and len(asked) == 2, "nothing is due: nobody is asked"
+
+
+def test_an_address_that_waits_is_looked_at_without_asking_the_camera(setup_runtime):
+    """Review of PR 1089: looked at every 0.5 s, it renewed the question for the whole flight of another station."""
+    rt = setup_runtime
+    asked, known = [], ["flown"]
+    rt.leave_alone = lambda device_id: bool(asked.append(device_id)) or known[0] != "free"
+    rt.flown_by_other = lambda device_id: known[0] == "flown"
+    rt.being_asked = lambda device_id: known[0] == "asked"
+    rt.refresh()
+    before = len(asked)
+    assert before and rt.calls == [] and rt._left_alone == {"c1"}
+    for known[0] in ("flown", "asked"):
+        for _ in range(50):
+            rt._look_again()
+    assert len(asked) == before
+    known[0] = "free"
+    rt._look_again()
+    assert len(asked) == before + 1 and len(rt.calls) == 1
+
+
+def test_a_viewer_who_opens_a_flown_camera_does_not_log_in_for_its_video(setup_runtime):
+    rt = setup_runtime
+    flown = [True]
+    rt.listed_elsewhere = lambda device_id: flown[0]
+    rt.leave_alone = lambda device_id: rt._devices.activeId != device_id
+    rt._devices.activeId = ""
+    rt.refresh()
+    rt._devices.activeId = "c1"
+    rt.auto_tick()
+    rt.refresh()
+    assert rt.calls == []
+    rt.takeVideo("c1")
+    assert len(rt.calls) == 1, "this station became the pilot: the group's list is late"
+    rt._setup.clear()
+    flown[0] = False
+    rt.auto_tick()
+    assert len(rt.calls) == 2
 
 
 def test_starting_is_shown_as_waiting_not_as_a_failure(setup_runtime):

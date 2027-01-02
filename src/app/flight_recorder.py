@@ -31,19 +31,24 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import math
+import os
 import queue
 import shutil
+import stat
 import threading
 import time
 import zlib
 from pathlib import Path
+
+import flight_files
 
 FORMAT = "uh-flight-recorder"
 VERSION = 1
 FILE = "recorder.jsonl.gz"
 CHART = "Графік.html"
 CAMERA_LOGS = "camera-logs"
-SAMPLE_MS = 100  # fast values: 10 times a second
+SAMPLE_MS = 100  # fast values: 10 times a second (read_lines counts on at most two samples in 10 ms)
 SLOW_EVERY = 10  # slow values: every 10th sample (once a second)
 FULL_EVERY_S = 10.0
 FLUSH_S = 2.0
@@ -58,6 +63,7 @@ FIELDS = {
     "lost": "1 = no video now (outage)",
     "held": "1 = the picture is held on the last clean frame after a lost packet («⏸ втрати»)",
     "lossPct": "video packets lost, % (last second)",
+    "cutPackets": "video packets missing in the hole of an outage (last second), not in lossPct",
     "linkLossPct": "packets of both cameras lost, % (last second): what «Авто» decided by",
     "jitterMs": "video packet arrival unevenness, ms",
     "kbps": "video bitrate received, kbit/s",
@@ -147,6 +153,7 @@ FIELDS = {
 }
 
 _current: Recorder | None = None
+_late: threading.Thread | None = None
 _MISSING = object()
 
 
@@ -171,7 +178,7 @@ def _round(value):
     if isinstance(value, bool):
         return 1 if value else 0
     if isinstance(value, float):
-        if value != value:  # NaN
+        if not math.isfinite(value):  # round() of an infinite one raises: that ended the record of the whole flight
             return None
         return round(value, 2) if abs(value) < 1000 else round(value)
     return value
@@ -204,7 +211,7 @@ class Recorder:
         # Where the recording goes on when its own folder cannot be written any more (the disk filled up or was
         # unplugged): before, one failed write ended the writer and the pilot learnt after the flight that there was
         # no record (audit 2.1.48, S17). ``moved`` names that folder once it is used ('' = never needed).
-        self._spare = Path(spare) if spare else None
+        self._spares = flight_files.spare_list(spare)  # those not used yet
         self.moved = ""
         self._full_next = False
         self._clock = clock
@@ -216,14 +223,10 @@ class Recorder:
         self.lines = 0
         self.writer_cpu_s = 0.0
         self.error = ""
-        try:
-            self.folder.mkdir(parents=True, exist_ok=True)
-            self.path = self.folder / FILE
-            self._file = _open_packed(self.path)
-        except OSError as error:
-            if self._spare is None:
-                raise
-            self._open_spare(error)
+        self.path = self.folder / FILE
+        self._file = None
+        self._bytes = 0
+        self._refused = None  # why its own folder did not take the record: the writer begins in a spare one
         head = {
             "format": FORMAT,
             "version": VERSION,
@@ -239,7 +242,15 @@ class Recorder:
         }
         self._head = head
         try:
-            self._write(json.dumps(head, ensure_ascii=False) + "\n")
+            try:
+                self.folder.mkdir(parents=True, exist_ok=True)
+                self._file = _open_packed(self.path)
+                self._file.write(json.dumps(head, ensure_ascii=False) + "\n")
+            except OSError as error:
+                if not self._spares:
+                    raise
+                # Another disk may sleep or hang, so only the writer's thread asks it; the lines wait in the queue.
+                self._refused = error
             self._thread = threading.Thread(target=self._run, name="flight-recorder", daemon=True)
             self._thread.start()
         except (OSError, RuntimeError, MemoryError):  # e.g. no memory for a thread: no empty file is left as a record
@@ -247,37 +258,43 @@ class Recorder:
             raise
 
     def _discard(self):
-        for step in (self._file.close, self.path.unlink, self._spare.rmdir if self.moved else None):
+        if self._file is None:
+            return
+        for step in (self._file.close, self.path.unlink):
             try:  # each on its own: a full disk refuses the close, the file must go all the same
-                if step is not None:
-                    step()
+                step()
             except (OSError, MemoryError):
                 pass
 
-    def _open_spare(self, error):
-        """Open the file in the spare folder (raises OSError when that cannot be written either)."""
-        self._spare.mkdir(parents=True, exist_ok=True)
-        self.error = f"{type(error).__name__}: {error}"
-        self.path = self._spare / FILE
-        self._file = _open_packed(self.path)
-        self.moved = str(self._spare)
-
     def _move(self, error) -> bool:
-        """The folder stopped taking writes: go on in the spare one, with a header of its own and a note why."""
-        if self._spare is None or self.moved:
+        """The folder takes no writes: go on in the next spare one that does, with a header of its own and a note why.
+        Only in the writer's thread."""
+        if not self._spares:
             return False
+        left, refused = self.path, self._refused is not None and not self.moved
         try:
             self._file.close()
         except Exception:  # noqa: BLE001 - the disk is gone: nothing to finish there
             pass
-        try:
-            self._open_spare(error)
-            head = dict(self._head, movedFrom=str(self.folder), movedAt=round(self.elapsed(), 2), movedWhy=self.error)
-            self._file.write(json.dumps(head, ensure_ascii=False) + "\n")
-        except OSError:
-            return False
-        self._full_next = True  # the new file starts with a whole sample
-        return True
+        if refused and self._file is not None:
+            try:
+                left.unlink()  # not even its header is whole
+            except OSError:
+                pass
+        self.error = f"{type(error).__name__}: {error}"
+        head = dict(self._head, movedFrom=str(left.parent), movedAt=round(self.elapsed(), 2), movedWhy=self.error)
+        while self._spares:
+            spare = self._spares.pop(0)
+            try:
+                spare.mkdir(parents=True, exist_ok=True)
+                self._file = _open_packed(spare / FILE)
+                self._file.write(json.dumps(head, ensure_ascii=False) + "\n")
+            except OSError:
+                continue
+            self.path, self.moved = spare / FILE, str(spare)
+            self._full_next = True  # the new file starts with a whole sample
+            return True
+        return False
 
     def _write(self, text):
         try:
@@ -285,7 +302,7 @@ class Recorder:
         except (OSError, ValueError, EOFError) as error:
             if not self._move(error):
                 raise
-            self._file.write(text)
+            self._write(text)  # the next disk may refuse too
 
     def _flush(self):
         try:
@@ -328,7 +345,7 @@ class Recorder:
         result = {
             "lines": self.lines,
             "dropped": self.dropped,
-            "bytes": 0 if late else self.size(),
+            "bytes": 0 if late else self._bytes,
             "writerCpuS": self.writer_cpu_s,
         }
         if self.moved:
@@ -354,6 +371,9 @@ class Recorder:
         flushed = time.monotonic()
         cpu0 = time.thread_time()
         try:
+            if self._refused is not None:
+                if not self._move(self._refused):
+                    raise self._refused
             while True:
                 try:
                     item = self._queue.get(timeout=self._flush_s)
@@ -404,6 +424,7 @@ class Recorder:
                 self._file.close()
             except Exception:  # noqa: BLE001
                 pass
+            self._bytes = self.size()
 
 
 def start(folder, header: dict | None = None, **kwargs) -> Recorder:
@@ -415,9 +436,18 @@ def start(folder, header: dict | None = None, **kwargs) -> Recorder:
 
 
 def stop(timeout: float = 5.0) -> dict:
-    global _current
+    global _current, _late
     recorder, _current = _current, None
-    return recorder.close(timeout) if recorder is not None else {}
+    if recorder is None:
+        return {}
+    result = recorder.close(timeout)
+    _late = recorder._thread if result.get("late") else None
+    return result
+
+
+def late_writer() -> threading.Thread | None:
+    """The thread that still writes the flight stopped last (its disk is slow), None = all is written."""
+    return _late
 
 
 # --- reading it back -------------------------------------------------------------------------------------------------
@@ -510,25 +540,51 @@ def load(path) -> tuple[dict, list[dict], list[dict]]:
 
 
 # --- rotation ---------------------------------------------------------------------------------------------------------
+LINKS = (
+    0xA0000003,
+    0xA000000C,
+)  # reparse tags: a junction (mount point), a symbolic link; OneDrive's folders have others
+
+
+def _leads_elsewhere(info: os.stat_result) -> bool:
+    return stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) in LINKS
+
+
+def is_link(path: Path) -> bool:
+    """A junction or a symbolic link: what is behind it is not the station's to delete."""
+    try:
+        return _leads_elsewhere(os.lstat(path))
+    except OSError:
+        return False
+
+
 def _detail_paths(folder: Path) -> list[Path]:
-    return [p for p in (folder / FILE, folder / CHART, folder / CAMERA_LOGS) if p.exists()]
+    import camera_logs  # it imports this module
+
+    if is_link(folder):
+        return []
+    paths = [p for p in (folder / FILE, folder / CHART) if p.exists() and not is_link(p)]
+    logs = folder / CAMERA_LOGS
+    return paths + [logs] if logs.is_dir() and camera_logs.own(logs) else paths
 
 
 def _size(path: Path) -> int:
+    """With everything in it; no link is followed."""
     try:
-        if path.is_dir():
-            return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
-        return path.stat().st_size
+        info = os.lstat(path)
+        if _leads_elsewhere(info):
+            return 0
+        return sum(_size(child) for child in path.iterdir()) if stat.S_ISDIR(info.st_mode) else info.st_size
     except OSError:
         return 0
 
 
 def prune_detail(flights: list[Path], keep: int = KEEP_DETAILED, cap: int = CAP_BYTES, skip: Path | None = None):
-    """flights: the black box's flight folders. The newest ``keep`` keep their detail while it all fits in ``cap``;
-    older ones lose it (their summary stays). ``skip``: the flight being written."""
+    """flights: the black box's flight folders, the oldest first (flight_keep.tidy). The newest ``keep`` keep
+    their detail while it all fits in ``cap``; older ones lose it (their summary stays). ``skip``: the flight being written."""
     total = 0
     kept = 0
-    for folder in sorted(flights, key=lambda p: p.name, reverse=True):
+    for folder in reversed(flights):
         details = _detail_paths(folder)
         if not details:
             continue

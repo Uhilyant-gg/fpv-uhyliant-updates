@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import Property, QCoreApplication, QObject, QTimer, Signal
+from PySide6.QtCore import Property, QCoreApplication, QObject, QTimer, Signal, Slot
 
 NORMALIZED_FIELDS = (
     "connected",
@@ -18,11 +18,17 @@ NORMALIZED_FIELDS = (
     # When the controller said so (time.monotonic, stamped by the thread that read it): «Заборона арму» tells an answer
     # from before the pilot's ARM from one after it (camera_agent, arm_block).
     "armedAt",
+    "armedSaid",  # the last word on ARM, also once it is old and ``armed`` says None
     "flightMode",
     "batteryVoltage",
     "current",
     "batteryRemaining",
     "consumedMah",
+    # The percent is counted from the mAh (True), made from the voltage (False), not known (None): flight_time_left.
+    "percentCounted",
+    # MAVLink: [{batteryVoltage, voltageMost, batteryRemaining, cellCount, cellVoltage}] of the batteries whose figures are
+    # not the ones above. Only for the low-battery warnings.
+    "otherBatteries",
     "cellCount",
     "cellVoltage",
     "gpsFix",
@@ -60,6 +66,8 @@ NORMALIZED_FIELDS = (
     "rssiDbm",
     "linkQuality",
     "rcChannels",
+    "rcReceived",  # ArduPilot: how many of them its own receiver gives (0 = they came over IP only); None: not told
+    "rcHeld",  # MAVLink: the last real value of each channel since the controller's start (0 = none): arm_block.stands
     "rcChannelsAt",  # when they came (time.monotonic): is it a new answer (stick_axes)
     # {low, high} of every channel since the motors were off, None = not seen by this station (armed_changes.SinceArmed).
     "rcSinceArmed",
@@ -75,6 +83,8 @@ NORMALIZED_FIELDS = (
     # True: every switch that arms this drone is in that list. False: ARM is missing there or may also follow another mode
     # (Betaflight's linked modes), or the list is not read whole yet. None: the controller names no switches (arm_block).
     "fcArmNamed",
+    # ArduPilot: channels (0-based) without a function that may be a tuning knob all the same (ardupilot_unnamed).
+    "fcUnnamed",
     # Would the controller notice that the control frames stopped (fc_failsafe): "ok", what is wrong, None = not read yet.
     "fcFailsafe",
     # ArduPilot ARMING_RUDDER (0 off / 1 arm / 2 arm+disarm by the rudder stick) as it went by: «Заборона арму» holds only
@@ -119,9 +129,20 @@ def _make_fields_class():
 
         members[name] = Property("QVariant", getter, notify=signal)
 
+    # For a binding that reads many values (the OSD's list of tiles): while ``telling()`` it keeps what it has and reads
+    # ``told``, whose signal comes once after the last value. A binding none of these values touches hears nothing.
+    members["toldChanged"] = told_changed = Signal()
+    members["told"] = Property(int, lambda self: self._told, notify=told_changed)
+
+    @Slot(result=bool)
+    def telling(self):
+        return self._telling
+
     def __init__(self, parent=None):
         QObject.__init__(self, parent)
         self._values = {}
+        self._telling = False
+        self._told = 0
 
     def update(self, values):
         """Take a whole telemetry snapshot; each changed value tells its own bindings, nothing else."""
@@ -134,14 +155,24 @@ def _make_fields_class():
                     continue
                 self._values[name] = value
                 changed.append(name)
-        for name in changed:
-            getattr(self, name + "Changed").emit()
+        # Asked again from inside (a slot that updates): only the outer call says the end.
+        outermost = len(changed) > 1 and not self._telling
+        if outermost:
+            self._telling = True
+        try:
+            for name in changed:
+                getattr(self, name + "Changed").emit()
+        finally:
+            if outermost:
+                self._telling = False
+                self._told += 1
+                self.toldChanged.emit()
         return changed
 
     def snapshot(self):
         return {name: self._values.get(name) for name in FIELDS}
 
-    members.update({"__init__": __init__, "update": update, "snapshot": snapshot})
+    members.update({"__init__": __init__, "update": update, "telling": telling, "snapshot": snapshot})
     return type("TelemetryFields", (QObject,), members)
 
 

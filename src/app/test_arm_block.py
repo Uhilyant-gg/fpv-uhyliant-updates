@@ -191,9 +191,7 @@ def test_handover_compares_the_new_radio_with_the_drone():
     same = list(flying)
     assert ab.handover_why(same, flying, switches, True) == ""
     arm_off = same[:4] + [1000] + same[5:]
-    assert "ARM" in ab.handover_why(arm_off, flying, switches, True) and "вимкне мотори" in ab.handover_why(
-        arm_off, flying, switches, True
-    )
+    assert "(канал 5): у дрона вгорі (1900), у вас внизу (1000)" in ab.handover_why(arm_off, flying, switches, True)
     mode = same[:5] + [1800] + same[6:]
     assert "ANGLE" in ab.handover_why(mode, flying, switches, True)
     throttle = same[:2] + [1000] + same[3:]
@@ -242,7 +240,7 @@ def test_in_the_air_or_unknown_the_modes_are_compared_as_before():
     for armed in (True, None):
         for take in (False, True):
             why = ab.handover_why(other, flying, ANGLE6, armed, take)
-            assert "«ANGLE» (канал 6): у дрона 1900, у вас 988" in why and "пілот" not in why
+            assert "«ANGLE» (канал 6): у дрона вгорі (1900), у вас внизу (988)" in why and "пілот" not in why
 
 
 def test_a_drone_that_may_fly_is_never_told_to_switch_arm_off():
@@ -250,10 +248,13 @@ def test_a_drone_that_may_fly_is_never_told_to_switch_arm_off():
     flying = [1500, 1500, 1000, 1500, 988, 1900, 1500, 1500]
     up, down = [1500, 1500, 1000, 1500, 2012, 1900, 1500, 1500], [1500, 1500, 1000, 1500, 988, 1900, 1500, 1500]
     for take in (False, True):
-        assert ab.handover_why(up, flying, ANGLE6, True, take) == ""
-        assert "увімкніть ARM" in ab.handover_why(down, flying, ANGLE6, True, take)
         for mine in (up, down):
-            assert "Зачекайте" in ab.handover_why(mine, flying, ANGLE6, None, take), "not known: wait"
+            for armed in (True, None):
+                why = ab.handover_why(mine, flying, ANGLE6, armed, take)
+                assert isinstance(why, ab.Ask) is take, "not known: the person decides, or the pilot flies on"
+                said = ("дрон упаде", "мотори можуть запуститися") if take else ("він упаде", "мотори запустяться")
+                assert all(words in why for words in said) and "вимкніть" not in why
+                assert ("не видно, чи увімкнені мотори" in why) is (armed is None)
 
 
 def test_a_prearm_switch_let_go_in_flight_is_not_the_arm_switch():
@@ -263,14 +264,14 @@ def test_a_prearm_switch_let_go_in_flight_is_not_the_arm_switch():
     for switches in (ARM5 + [prearm], ARM5 + [second]):
         for armed in (True, None):
             assert ab.handover_why(flying, flying, switches, armed) == "", "as the drone flies on: one of them on"
-            assert "увімкніть ARM" in ab.handover_why(flying[:4] + [1000, 1000], flying, switches, armed)
+            why = ab.handover_why(flying[:4] + [1000, 1000], flying, switches, armed)
+            assert "(канал 5): у дрона вгорі" in why and not isinstance(why, ab.Ask)
     failsafe = flying[:4] + [1000, 1000]
     held = flying[:4] + [1000, 1900]
-    assert "увімкніть ARM" in ab.handover_why(held, failsafe, ARM5 + [prearm], True), "PREARM alone keeps no motors on"
-    assert ab.handover_why(flying, failsafe, ARM5 + [prearm], True) == ""
-    prearm_read = flying[:4] + [1000, 1900]
-    why = ab.handover_why(flying, prearm_read, ARM5 + [prearm], True)
-    assert why == "", "the drone's PREARM alone is on: never «switch ARM off»"
+    for mine in (held, flying):  # the drone's ARM reads low, also when its PREARM alone is on
+        for read in (failsafe, held):
+            assert "вимкніть" not in ab.handover_why(mine, read, ARM5 + [prearm], True)
+    assert isinstance(ab.handover_why(flying, held, ARM5 + [second | {"channel": 6}], True, True), ab.Ask)
     assert "вимкніть" in ab.handover_why(held, failsafe, ARM5 + [prearm], False), "on the ground neither may be on"
 
 
@@ -329,12 +330,12 @@ def test_a_part_of_the_list_in_the_air_compares_every_aux_not_named():
         for take in (False, True):
             for part in ([ARDU_MODE], [], None):
                 why = ab.handover_why(off, flying, part, armed, take, whole=False, kept=True)
-                assert "канал 8" in why and "у дрона 1900, у вас 1000" in why, "the channel and the value to set"
-                assert "ачекайте" in why and "вимкніть" not in why
-                assert ("ще раз" in why) is not take
                 assert (
-                    ab.handover_why(flying, flying, part, armed, take, whole=False, kept=True) == ""
-                ), "never whole: it may be set"
+                    "канал 8" in why and "у дрона вгорі (1900), у вас внизу (1000)" in why
+                ), "the channel and the value to set"
+                assert "вимкніть" not in why and not isinstance(why, ab.Ask)
+                why = ab.handover_why(flying, flying, part, armed, take, whole=False, kept=True)
+                assert isinstance(why, ab.Ask) if take else why == "", "never whole: it may be set"
         assert (
             ab.handover_why(off, flying, [ARDU_MODE], armed, arm_named=True) == ""
         ), "all named: that AUX does nothing"
@@ -346,17 +347,31 @@ def test_a_part_of_the_list_in_the_air_never_says_switch_arm_off():
     """Armed by the stick: the drone's ARM channel is low. The new pilot's raised switch may be ARM: it is not told off."""
     flying = [1500, 1500, 1500, 1500, 1300, 1500, 1500, 1000]
     for armed in (True, None):
-        why = ab.handover_why(flying[:7] + [1900], flying, [ARDU_MODE], armed, whole=False, kept=True)
-        assert "ARM лишіть увімкненим" in why and "вимкніть" not in why
+        why = ab.handover_why(flying[:7] + [1900], flying, [ARDU_MODE], armed, True, whole=False, kept=True)
+        assert "вимкніть" not in why and "(канал 8): у дрона внизу (1000)" in why
     named = [ARDU_MODE, {"channel": 7, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1200, 2201]]}]
-    assert "увімкніть ARM" in ab.handover_why(flying, flying, named, True, whole=False), "named: as with a whole list"
+    assert isinstance(ab.handover_why(flying, flying, named, True, True, whole=False, kept=True), ab.Ask)
 
 
-def test_a_channel_the_drone_was_never_given_does_not_refuse_for_ever():
-    """The last pilot's radio gave fewer channels: ArduPilot says 0 there, which no switch can be set to."""
+def test_a_channel_the_drone_was_never_given():
+    """The last pilot's radio gave fewer channels: ArduPilot says 0 there, which no switch can be set to. Until its name is
+    here it may be ARM or RTL, and the first frame would act on it (second review of PR 1085): asked. Once the list is whole
+    it does not refuse. A channel the message does not tell is the same: not known, never fine."""
     mine = [1500, 1500, 1500, 1500, 1300, 1500, 1500, 1900, 1000, 2000]
-    for flying in (mine[:8] + [0, 0], mine[:8]):
-        assert ab.handover_why(mine, flying, [ARDU_MODE], True, whole=False, kept=True) == ""
+    zeros = mine[:8] + [0, 0]
+    why = ab.handover_why(mine, zeros, [ARDU_MODE], True, True, whole=False, kept=True)
+    assert isinstance(why, ab.Ask) and "канал 9 (для чого — невідомо): у дрона невідомо, у вас внизу" in why
+    assert ab.handover_why(mine, zeros, [ARDU_MODE], True, arm_named=True, kept=True) == ""
+    assert ab.handover_why(mine, mine[:8], [ARDU_MODE], True, True, whole=False, kept=True) == why
+    rtl = [ARDU_MODE, {"channel": 9, "name": "RTL", "kind": "mode"}]
+    for take in (False, True):
+        why = ab.handover_why(mine, mine[:8], rtl, True, take, arm_named=True, kept=True)
+        assert "«RTL» (канал 10): у дрона невідомо, у вас вгорі" in why and isinstance(why, ab.Ask) is take
+    last = mine[:9] + [1000]  # the last pilot's value, now gone, is where the drone's switch stands
+    why = ab.handover_why(mine, mine[:8], rtl, True, arm_named=True, kept=True, last=last)
+    assert "«RTL» (канал 10): у дрона внизу (1000), у вас вгорі (2000)" in why
+    assert ab.handover_why(last, zeros, rtl, True, arm_named=True, kept=True, last=last) == ""
+    assert ab.handover_why(mine, mine[:8], [ARDU_MODE], True, arm_named=True, kept=True) == ""
 
 
 def test_a_hold_is_forgotten_with_the_controls():

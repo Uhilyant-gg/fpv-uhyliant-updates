@@ -41,6 +41,9 @@ def settle(seconds=0.2):
 
 settle(0.1)
 found = {}
+# A text nobody sees is not measured: 150 hidden hints did that again at every change of the page.
+for name in ('long', 'short'):
+    assert window.findChild(QObject, name).findChild(QObject, 'hoverHintTip').property('text') == ''
 for name, y in (('long', 315), ('short', 515)):
     QTest.mouseMove(window, QPoint(540, y))
     QTest.mouseMove(window, QPoint(550, y))

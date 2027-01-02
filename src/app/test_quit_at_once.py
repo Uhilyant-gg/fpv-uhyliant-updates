@@ -11,10 +11,12 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import QCoreApplication
 
+import camera_agent
 import devices_routeaware
 import main
 import route_discovery
-from test_camera_agent import make
+import station_exit
+from test_camera_agent import Vault, make
 
 
 @pytest.fixture(scope="module")
@@ -54,7 +56,7 @@ def test_a_long_recording_does_not_keep_the_sticks_going():
         return worker
 
     rt = station(
-        camera_agent=types.SimpleNamespace(close=close),
+        camera_agent=types.SimpleNamespace(close=close, closing_over=lambda: note("no more logins")),
         dvr_runtime=types.SimpleNamespace(shutdown=lambda: note("recorded", 0.4)),
         group=types.SimpleNamespace(shutdown=lambda: note("group")),
     )
@@ -66,6 +68,54 @@ def test_a_long_recording_does_not_keep_the_sticks_going():
     assert seen["fc link"] < seen["recorded"], "nobody looks for the controller's data over SSH meanwhile"
     assert failed == [] and seen["controls"] < 0.2 < seen["recorded"]
     assert seen["parked"] <= seen["group"], "the camera's login is kept until its agent is parked"
+    assert seen["parked"] <= seen["no more logins"]
+
+
+@pytest.mark.parametrize("job", ["stop", "park", "start", "unpark", "owner"])
+def test_a_login_that_succeeds_while_the_closed_station_waits_for_the_new_one(tmp_path, monkeypatch, job):
+    """The old process lives on, up to a minute, until the new station is at the lock: what it still had on its way to
+    the camera must change nothing there, the new station or another one may have the drone by now."""
+    import camera_agent_wire
+
+    monkeypatch.setattr(camera_agent_wire, "CLOSE_STOP_S", 0.05)
+    agent, shell, *_ = make(tmp_path, vault=Vault() if job == "park" else None)
+    if job != "start":
+        agent._ensure()
+    shell.ran.clear()
+    shell.files.clear()
+    logged_in, real, before = threading.Event(), agent._shell_for, set(threading.enumerate())
+
+    def slow(host):
+        assert logged_in.wait(20)
+        return real(host)
+
+    agent._run_async, agent._shell_for = True, slow
+    if job == "start":
+        agent._install(None, False, False)
+    elif job == "unpark":
+        agent._unpark()
+        agent._session = 0  # nothing of its own to stop: only the login on its way
+    elif job == "owner":
+        agent._owner_command = (agent._host, "write the pilot's name")
+        agent._note_owner()
+        agent._session = 0
+    failed = []
+    main.make_shutdown(station(camera_agent=agent), log=lambda name, error: failed.append((name, error)))()
+    at_work = [
+        t for t in threading.enumerate() if t not in before and t.name in ("camera-agent", "agent-park", "agent-stop")
+    ]
+    assert failed == [] and len(at_work) == 1 and shell.ran == []
+    waited = []
+
+    def the_new_one_loads(pid):
+        logged_in.set()
+        at_work[0].join(10)
+        waited.append(pid)
+
+    assert station_exit.start_again([], None, start=lambda *_: (True, 7), say=pytest.fail, ended=the_new_one_loads)
+    assert waited == [7] and not at_work[0].is_alive()
+    looks = {camera_agent.STEERING_PIDS, camera_agent.AGENT_LOOK}  # these only read
+    assert shell.files == {} and set(shell.ran) <= looks
 
 
 @pytest.mark.parametrize("armed", [True, False])

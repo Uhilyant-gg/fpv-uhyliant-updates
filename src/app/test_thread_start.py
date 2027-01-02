@@ -354,3 +354,87 @@ def test_a_refused_search_still_listens_once_there_is_memory(tmp_path, monkeypat
     no_memory.on = False
     assert wait_for(lambda: listened == [True]), "the flight's one listening search is not lost"
     link.setActive(False)
+
+
+# --- the screen's thread goes on at once while the new one works
+
+
+def test_a_busy_new_thread_does_not_hold_the_screen_s_thread(monkeypatch):
+    """«Почати політ» starts 12 threads; each that worked at once kept Python's lock 5 ms and longer (O11).
+    By the order of things, not by the clock: a busy PC made the milliseconds of this test its own."""
+    back, naps, worked_first = threading.Event(), [], []
+    monkeypatch.setattr(thread_start.time, "sleep", lambda s: (naps.append(s), back.wait(5)))
+
+    def busy():
+        worked_first.append(not back.is_set())
+        until = time.perf_counter() + 0.02
+        while time.perf_counter() < until:
+            pass
+
+    for _ in range(15):
+        back.clear()
+        thread = threading.Thread(target=busy, daemon=True)
+        thread_start.start(thread)
+        back.set()  # the screen's thread goes on
+        thread_start.join(thread)
+        assert "run" not in vars(thread)
+    assert worked_first == [False] * 15
+    assert naps == [thread_start.LET_GO_S] * 15 and thread_start.LET_GO_S <= 0.002, "and the work comes no later"
+
+
+def test_a_thread_started_by_another_one_begins_at_once():
+    seen = []
+
+    def outer():
+        inner = threading.Thread(target=lambda: None, daemon=True)
+        seen.append(thread_start.lets_go(inner) is inner and "run" not in vars(inner))
+
+    thread = threading.Thread(target=outer, daemon=True)
+    thread.start()
+    thread.join(2)
+    assert seen == [True]
+
+
+def test_threads_begin_in_the_order_they_were_started(monkeypatch):
+    """Two started back to back: the sleep of the first may end after the second's."""
+    begun, sleep, naps = [], time.sleep, {"first": 0.01, "second": 0.0}
+    monkeypatch.setattr(thread_start.time, "sleep", lambda s: sleep(naps.get(threading.current_thread().name, s)))
+    threads = [threading.Thread(target=begun.append, args=(name,), name=name, daemon=True) for name in naps]
+    for thread in threads:
+        thread_start.start(thread)
+    for thread in threads:
+        thread_start.join(thread, 2)
+    assert begun == ["first", "second"]
+
+
+def test_a_thread_that_never_started_holds_nobody_back():
+    thread_start.lets_go(threading.Thread(target=lambda: None))  # Windows refused it
+    done = threading.Event()
+    thread_start.start(threading.Thread(target=done.set, daemon=True))
+    assert done.wait(1)
+
+
+def test_the_controls_wait_for_no_other_thread(monkeypatch):
+    """Review of PR 1112: also the thread that sends the sticks waited up to 20 ms for the one started before it."""
+    import controller_discovery
+    import fc_link
+
+    monkeypatch.setattr(thread_start, "TURN_S", 5)  # a wait for another thread would be seen
+    thread_start.lets_go(threading.Thread(target=lambda: None))  # Windows refused it: it never begins
+    sent = threading.Event()
+    loop = camera_agent.ControlLoop(sent.set, lambda: None)
+    try:
+        loop.start()
+        assert sent.wait(2)
+    finally:
+        loop.stop()
+    for name in sorted(thread_start.CONTROLS):
+        begun = threading.Event()
+        thread_start.start(threading.Thread(target=begun.set, name=name, daemon=True))
+        assert begun.wait(2), name
+    # The list keeps up with the code: every thread these three modules start through here steers, but for the key frame.
+    started = set()
+    for module in (camera_agent, controller_discovery, fc_link):
+        text = Path(module.__file__).read_text(encoding="utf-8")
+        started |= set(re.findall(r'threading\.Thread\(target=[\w.]+,(?: args=\([^)]*\),)? name="([\w-]+)"', text))
+    assert started - {"key-frame-ssh", "agent-park", "agent-stop"} == thread_start.CONTROLS

@@ -211,6 +211,135 @@ def test_camera_logs_say_which_addresses_were_tried(tmp_path):
     assert "пробував: 10.47.1.0" in text and "невідома" not in text
 
 
+def test_a_viewer_who_leaves_takes_no_logs_from_the_pilots_camera(tmp_path):
+    """Bench, 2027-01-01: the logs read after a viewer's «Вийти» cost the pilot's second video its frames."""
+    tries, there = [], [False, True]
+
+    @contextmanager
+    def shell_for(host):
+        tries.append(host)
+        raise OSError("no route")
+        yield
+
+    def pull(folder, elsewhere):
+        return camera_logs.pull(
+            folder, lambda: "192.0.2.10", shell_for, tries=4, sleep=lambda s: None, elsewhere=elsewhere
+        )
+
+    assert not pull(tmp_path / "a", lambda: True) and tries == []
+    assert "інша станція" in (tmp_path / "a" / fr.CAMERA_LOGS / "README.txt").read_text(encoding="utf-8")
+    assert not pull(tmp_path / "b", lambda: there.pop(0)) and len(tries) == 1, "somebody took the drone between tries"
+
+
+def test_the_logs_of_an_own_flight_without_telemetry_wait_until_nobody_flies(tmp_path):
+    """A viewer looked on as the pilot left: the drone is his within a second, and armed or not was never known."""
+    now, mine, tries = [0.0], [True], []
+    seat = camera_logs.Seat(lambda device: not mine[0], clock=lambda: now[0])
+    seat.note("c1", None)
+    mine[0] = False
+    assert seat.waits("c1") and not seat.waits("c2") and not seat.waits("") and seat.leave_alone("c1")
+
+    @contextmanager
+    def shell_for(host):
+        tries.append(now[0])
+        yield Shell(0, [])
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    def pull(name, free, folder=True):
+        now[0] = 0.0
+        tries.clear()
+        path = tmp_path / name
+        if folder:
+            path.mkdir()
+        elsewhere = lambda: seat.leave_alone("c1")  # noqa: E731
+        done = camera_logs.pull(path, lambda: "192.0.2.10", shell_for, sleep=sleep, elsewhere=elsewhere, free=free)
+        return done, path
+
+    done, path = pull("a", lambda: now[0] >= 300)
+    assert done and tries == [300.0], "not one login before"
+    assert (path / fr.CAMERA_LOGS / "logread.txt").exists()
+    done, path = pull("b", lambda: False)
+    assert not done and tries == [] and now[0] == camera_logs.LATER_S, "not for ever"
+    assert "не стало відомо" in (path / fr.CAMERA_LOGS / "README.txt").read_text(encoding="utf-8")
+
+    def deleted():
+        import shutil
+
+        shutil.rmtree(tmp_path / "c")
+        return False
+
+    done, path = pull("c", deleted)
+    assert not done and not path.exists(), "a deleted flight does not come back"
+
+
+def test_a_failed_try_and_a_moment_of_not_known_do_not_end_the_wait(tmp_path):
+    """Review of PR 1098: after one failed try «being asked» counted as another pilot, and the logs were given up."""
+    now, tries = [0.0], []
+
+    @contextmanager
+    def shell_for(host):
+        tries.append(now[0])
+        if len(tries) < 3:
+            raise OSError("no answer")
+        yield Shell(0, [])
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    free = lambda: now[0] >= 120 and now[0] not in (150.0, 180.0)  # noqa: E731 - asked again for two looks
+    done = camera_logs.pull(tmp_path, lambda: "192.0.2.10", shell_for, sleep=sleep, elsewhere=lambda: True, free=free)
+    assert done and tries == [120.0, 210.0, 240.0]
+    assert "logread.txt" in [p.name for p in (tmp_path / fr.CAMERA_LOGS).iterdir()]
+
+
+def test_waiting_for_the_logs_asks_only_what_is_known_already():
+    now, told = [1000.0], [None]
+    known = {"flown_by_other": False, "being_asked": False, "flown_unsure": False}
+
+    class Agent:
+        def __getattr__(self, name):
+            return lambda _device: known[name]  # leave_alone, which may log in, is not there
+
+    free = camera_logs.Free(Agent(), lambda _c, since: told[0] is not None and told[0] > since, lambda: now[0])
+    assert not free("c1"), "no word of anybody is not «nobody»"
+    told[0] = 1001.0
+    assert free("c1")
+    for word in known:
+        known[word] = True
+        now[0] += 10
+        assert not free("c1")
+        known[word] = False
+        assert not free("c1"), "the group's word is from before it"
+        told[0] = now[0] + 1
+        assert free("c1")
+
+
+def test_a_pilot_alone_without_telemetry_gets_his_logs_at_once(tmp_path):
+    """As ever: nobody else flew the camera, so nothing is waited for."""
+    seat = camera_logs.Seat(lambda device: False)
+    seat.note("c1", None)
+
+    def never(*_a):
+        raise AssertionError("waited")
+
+    @contextmanager
+    def shell_for(host):
+        yield Shell(0, [])
+
+    assert seat.waits("c1")
+    elsewhere = lambda: seat.leave_alone("c1")  # noqa: E731
+    assert camera_logs.pull(tmp_path, lambda: "192.0.2.10", shell_for, sleep=never, elsewhere=elsewhere, free=never)
+
+
+def test_only_an_own_flight_waits_for_its_logs():
+    for armed, theirs in ((None, True), (True, False), (False, False)):
+        seat = camera_logs.Seat(lambda device, t=theirs: t)
+        seat.note("c1", armed)
+        assert not seat.waits("c1")
+
+
 def test_black_box_records_ten_times_a_second_and_offers_the_chart(tmp_path):
     clock = Clock()
     shown, opened = [], []
@@ -330,6 +459,38 @@ def test_a_folder_that_cannot_be_written_at_the_start_uses_the_spare_one(tmp_pat
     assert [r["fps"] for r in fr.load(tmp_path / "spare" / fr.FILE)[1]] == [30]
 
 
+def test_a_sleeping_spare_disk_does_not_hold_the_screen_when_the_flight_opens(tmp_path, monkeypatch):
+    """Its own folder refuses and the spare disk takes its time: the writer waits for it, no line is lost."""
+    (tmp_path / "logs").write_text("a file where the folder should be")
+    awake, asked, opened = threading.Event(), [], fr._open_packed
+
+    def slow(path):
+        asked.append(threading.current_thread() is threading.main_thread())
+        awake.wait(20)
+        return opened(path)
+
+    monkeypatch.setattr(fr, "_open_packed", slow)
+    began = time.monotonic()
+    recorder = fr.Recorder(tmp_path / "logs" / "f", {"flight": {"camera": "K"}}, spare=tmp_path / "spare" / "f")
+    recorder.event("first", "the flight began")
+    recorder.sample({"fps": 30})
+    recorder.sample({"fps": 29})
+    assert time.monotonic() - began < 2
+    awake.set()
+    result = recorder.close()
+    assert asked == [False] and result["movedTo"] == str(tmp_path / "spare" / "f") and result["dropped"] == 0
+    head, rows, events = fr.load(tmp_path / "spare" / "f" / fr.FILE)
+    assert head["flight"] == {"camera": "K"} and head["movedFrom"] == str(tmp_path / "logs" / "f")
+    assert [row["fps"] for row in rows] == [30, 29] and [e["ev"] for e in events] == ["first"]
+
+
+def test_the_next_spare_folder_is_taken_when_the_first_cannot_be(tmp_path):
+    (tmp_path / "logs").write_text("a file where the folder should be")
+    rec = fr.Recorder(tmp_path / "logs" / "f", spare=[tmp_path / "logs" / "g", tmp_path / "other"])
+    rec.sample({"fps": 30})
+    assert rec.close()["movedTo"] == str(tmp_path / "other")
+
+
 def test_without_a_spare_folder_the_error_is_reported_not_swallowed(tmp_path):
     rec = fr.Recorder(tmp_path, flush_s=0.02)
     rec._file = _FullDisk()
@@ -352,7 +513,7 @@ def test_the_pilot_is_told_after_the_flight(tmp_path):
 def test_the_shape_of_a_video_loss_reaches_the_record():
     # A key written differently in one of the three places would silently record nothing (review of the J change).
     source = (Path(__file__).parent / "startup_flight.py").read_text(encoding="utf-8")
-    keys = "videoPackets lostRun lostInFrame lostGapMs relayRefused relayFailed videoVia".split()
+    keys = "cutPackets videoPackets lostRun lostInFrame lostGapMs relayRefused relayFailed videoVia".split()
     for key in keys:
         assert key in fr.FIELDS and key in fl._SLOW_KEYS and f"'{key}': " in source, key
 

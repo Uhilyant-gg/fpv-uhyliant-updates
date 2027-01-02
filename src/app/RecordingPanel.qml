@@ -25,6 +25,8 @@ Item {
   if (library) library.reload()
  }
 
+ Component.onDestruction: if (library && library.leave) library.leave()
+
  function remove(path) {
   if (confirmPath !== path) { confirmPath = path; return }
   if (library) library.release(path)
@@ -94,7 +96,9 @@ Item {
    Layout.fillHeight: true
    clip: true
    spacing: 6
-   model: root.items
+   // A new list (the flights' names come after the recordings) keeps the place of the old one.
+   readonly property var rows: root.items
+   onRowsChanged: { const y = contentY; model = rows; if (y > 0) { forceLayout(); contentY = y; returnToBounds() } }
    ScrollBar.vertical: ScrollBar { policy: list.contentHeight > list.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
    section.property: "day"
    section.delegate: PlainText {

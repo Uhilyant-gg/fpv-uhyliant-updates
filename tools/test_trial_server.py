@@ -16,7 +16,7 @@ from PySide6.QtCore import QCoreApplication, QTimer
 from PySide6.QtNetwork import QHostAddress
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tools" / "trial_station"))
+sys.path[:0] = [str(ROOT / "src" / "app"), str(ROOT / "tools" / "trial_station")]
 import trial_driver  # noqa: E402
 import trial_main  # noqa: E402
 import trial_server  # noqa: E402
@@ -110,6 +110,49 @@ def raw(server, data: bytes, *more) -> bytes:
 
 def line(**fields) -> bytes:
     return json.dumps(fields).encode() + b"\n"
+
+
+# --- what other test files left -------------------------------------------------------------------------------------------
+LEFT = """
+import threading
+from PySide6.QtCore import QCoreApplication, QObject, QTimer
+
+app = QCoreApplication.instance() or QCoreApplication([])
+died_in = []
+
+class Left(QObject):
+    def __init__(self):
+        super().__init__()
+        self.itself, self.timer = self, QTimer(self)
+        self.timer.start(1)
+
+    def __del__(self):
+        died_in.append(threading.current_thread() is threading.main_thread())
+
+def test_leaves_it():
+    Left()
+"""
+LATER = """
+import threading
+from test_a_left import died_in
+
+def test_a_thread_makes_much():
+    thread = threading.Thread(target=lambda: [[] for _ in range(200_000)])
+    thread.start()
+    thread.join()
+    assert died_in == [True]
+"""
+
+
+def test_what_a_test_left_dies_on_the_main_thread(tmp_path):
+    """Linux, 2027-01-02: a worker of this file freed the running timers of test_trial_own_keys, the event loop crashed."""
+    (tmp_path / "conftest.py").write_text((ROOT / "tools" / "conftest.py").read_text("utf-8").replace(
+        "Path(__file__).resolve().parents[1]", f"Path({str(ROOT)!r})"), "utf-8")  # fmt: skip
+    (tmp_path / "test_a_left.py").write_text(LEFT, "utf-8")
+    (tmp_path / "test_b_later.py").write_text(LATER, "utf-8")
+    command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(tmp_path)]
+    done = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stdout + done.stderr
 
 
 # --- the door --------------------------------------------------------------------------------------------------------
@@ -430,7 +473,7 @@ def test_no_door_in_the_first_run_check(app, monkeypatch, tmp_path, smoke):
             return False
 
     monkeypatch.setattr(trial_server, "Server", Server)
-    monkeypatch.setattr(trial_driver, "Driver", lambda root, rt: None)
+    monkeypatch.setattr(trial_driver, "Driver", lambda root, rt, folder: None)
     monkeypatch.setattr(trial_main.station, "DATA", tmp_path)
     began = []
     started = trial_main.with_test_mode(lambda *a: began.append(a))
@@ -446,7 +489,7 @@ def test_a_fault_at_its_start_leaves_the_station_running(app, monkeypatch, tmp_p
         raise OSError("no space")
 
     monkeypatch.setattr(trial_server, "write_json_atomic", full)
-    monkeypatch.setattr(trial_driver, "Driver", lambda root, rt: None)
+    monkeypatch.setattr(trial_driver, "Driver", lambda root, rt, folder: None)
     monkeypatch.setattr(trial_main.station, "DATA", tmp_path)
     trial_main.with_test_mode(lambda *a: None)(1, SimpleNamespace(first_run_acceptance_smoke=False), 3, app, 5)
     assert "no space" in (tmp_path / "startup.log").read_text(encoding="utf-8")
@@ -590,6 +633,114 @@ def test_the_first_start_leaves_the_main_display_alone(monkeypatch, tmp_path, na
     assert (first["mode"], first["screen"]) == expected
     window_memory.write(path, {"mode": "full", "screen": "A"})  # chosen since then
     assert restore(None, path)["mode"] == "full"
+
+
+# --- the watch of the motors runs for days ---------------------------------------------------------------------------
+WATCHED = """
+import os
+import psutil
+import trial_driver as td
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickWindow  # noqa: F401 - the window is one
+
+app, engine = QGuiApplication([]), QQmlApplicationEngine()
+engine.loadData(b'''import QtQuick
+import QtQuick.Window
+Window { property var fields: ({connected: true, health: "ok", armed: false}); property var broken: null
+    property var telemetryRuntime: ({fields: fields}); property var devicesModel: ({activeId: "camera"}) }''')
+root = engine.rootObjects()[0]
+driver, own = td.Driver(root), psutil.Process()
+
+def watched(times):
+    for number in range(times):
+        driver.watch()
+        if number % 100 == 0:
+            app.processEvents()
+    return own.memory_full_info().uss
+
+before = watched(1000)
+print("grown", watched(6000) - before)
+# The same text says what is so now, and after an error too.
+print(driver.qml(td.FLIGHT_NOW))
+root.setProperty("fields", {"connected": True, "health": "ok", "armed": True})
+print(driver.qml(td.FLIGHT_NOW))
+try:
+    driver.qml("broken.word")
+except td.Refused:
+    print("refused")
+root.setProperty("broken", {"word": "whole"})
+print(driver.qml("broken.word"), flush=True)
+os._exit(0)
+"""
+
+
+def test_the_watch_keeps_no_memory():
+    """Every look left 3.6 KB for good: an idle trial station grew by 51 MB an hour (2027-01-02)."""
+    folders = os.pathsep.join([str(ROOT / "tools" / "trial_station"), str(ROOT / "src" / "app")])
+    env = os.environ | {"QT_QPA_PLATFORM": "offscreen", "PYTHONPATH": folders}
+    done = subprocess.run([sys.executable, "-c", WATCHED], env=env, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
+    grown, off, on, error, mended = done.stdout.splitlines()
+    assert int(grown.split()[1]) < 5_000_000, f"{grown} bytes in 6000 looks"  # before: 21 million
+    assert (off, on) == ('["camera",true,false]', '["camera",true,true]')
+    assert (error, mended) == ("refused", "whole")
+
+
+WINDOWS_OFTEN = """
+import os
+import psutil
+import trial_driver as td
+from PySide6.QtCore import QObject
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlApplicationEngine, QQmlEngine
+from PySide6.QtQuick import QQuickWindow  # noqa: F401 - the window is one
+
+app, engine = QGuiApplication([]), QQmlApplicationEngine()
+engine.loadData(b'''import QtQuick
+import QtQuick.Controls
+ApplicationWindow {
+    Popup { objectName: "popup"; property int times: 0; closePolicy: Popup.CloseOnEscape; function reject() { times++ } }
+    Item { id: cameraCell; property string cameraId: "cam1"; Item { objectName: "button" } } }''')
+root = engine.rootObjects()[0]
+td.Driver.qml = lambda self, text: '["", false, null]' if text == td.FLIGHT_NOW else False
+driver, own = td.Driver(root), psutil.Process()
+popup, button = root.findChild(QObject, "popup"), root.findChild(QObject, "button")
+driver._free, driver.popups = lambda: None, lambda: [(popup, None)]
+driver._gone = lambda popup, answer: answer
+td.rules.ESCAPE = ("popup",)
+
+def used(times):
+    for number in range(times):
+        assert driver._policy(popup) == td.CLOSE_ON_ESCAPE and driver._camera_of(button) == "cam1"
+        driver.escape()
+        if number % 100 == 0:
+            app.processEvents()
+    return own.memory_full_info().uss
+
+before = used(500)
+print("grown", used(3000) - before, popup.property("times"), flush=True)
+os._exit(0)
+"""
+
+
+def test_the_commands_keep_no_memory():
+    folders = os.pathsep.join([str(ROOT / "tools" / "trial_station"), str(ROOT / "src" / "app")])
+    env = os.environ | {"QT_QPA_PLATFORM": "offscreen", "PYTHONPATH": folders}
+    done = subprocess.run([sys.executable, "-c", WINDOWS_OFTEN], env=env, capture_output=True, text=True, timeout=120)
+    # Not its exit code: Qt Quick Controls sometimes end badly in os._exit(), after everything was done and said.
+    assert len(done.stdout.split()) == 3, (done.returncode, done.stderr)
+    _, grown, times = done.stdout.split()
+    assert int(times) == 3500, "each one is really done"
+    assert int(grown) < 5_000_000, f"{grown} bytes in 3000 commands"
+
+
+def test_no_timer_of_the_test_mode_outlives_its_object():
+    """The rule of the station's own files (test_timer_owner.py); those may not name the test mode, so it is asked here."""
+    from test_timer_owner import unsafe
+
+    files = sorted((ROOT / "tools" / "trial_station").glob("*.py"))
+    assert files and [(f.name, line) for f in files for line in unsafe(f.read_text(encoding="utf-8"), f.name)] == []
 
 
 # --- the picture of a real window -----------------------------------------------------------------------------------

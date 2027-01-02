@@ -1,10 +1,12 @@
 import ipaddress
 import threading
+import time
 from PySide6.QtCore import Property, QThread, Signal, Slot
+import found_rows
 from devices import Devices as LegacyDevices, interfaces
 from camera_onboarding import camera_onboarding
 from connections_runtime import in_tunnel
-from camera_identity import chip_of, match_saved, normalize_chip
+from camera_identity import chip_of, known_macs, match_saved, normalize_chip
 from openipc_device import normalize_openipc_identity
 from route_discovery import (
     alive_hosts,
@@ -12,6 +14,7 @@ from route_discovery import (
     discover_targets,
     fingerprint,
     plan_search,
+    still_there,
     system_routes,
     wide_note,
 )
@@ -51,8 +54,10 @@ class DiscoveryWorker(QThread):
     done = Signal(object, bool, str)
     WIDE_STAGE = "Пошук в інших частинах мережі"
 
-    def __init__(self, targets, plan=None):
+    def __init__(self, targets, plan=None, saved=None):
         super().__init__()
+        self.saved = saved or {}  # camera id -> (its record's LAN address, its MACs)
+        self.held = set()  # the cameras that are at that address, though only the tunnel let the search in
         self.targets = targets
         self.plan = plan  # targets worked out here, off the screen's thread (`route print` takes 0.4-2.5 s)
         self.note = ""  # what a search of a large network covered (route_discovery.wide_note)
@@ -92,10 +97,18 @@ class DiscoveryWorker(QThread):
                     self.found_one.emit,
                 )
                 items = sorted(items + more, key=lambda item: int(ipaddress.ip_address(item["host"])))
+            self._look_at_held(items)
             self.live.emit(items)
             self.done.emit(items, self.cancel.is_set(), "")
         except Exception:
             self.done.emit([], self.cancel.is_set(), "discovery-failed")
+
+    def _look_at_held(self, items):
+        near = {x.get("cameraId") for x in items if not in_tunnel(x.get("host"))}
+        for camera_id in {x.get("cameraId") for x in items if in_tunnel(x.get("host"))} - near:
+            host, macs = self.saved.get(camera_id) or ("", ())
+            if host and still_there(host, macs, self.cancel):
+                self.held.add(camera_id)
 
 
 class ManualWorker(QThread):
@@ -120,9 +133,14 @@ class RouteAwareDevices(LegacyDevices):
     manualChanged = Signal()
     scanStateChanged = Signal()
     firmwarePreparationRequested = Signal(str)
+    foundRowsChanged = Signal()
+    own_station = None  # () -> this station's id on a camera (camera_agent.own_id)
 
     def __init__(self):
         super().__init__()
+        self._rows = []
+        self._before, self._ended_at = [], 0.0  # the last search's cameras, shown while the next one looks
+        self._silent, self._count_silent = set(), False  # waiting records the last whole search did not hear
         self._manual_busy = False
         self._manual_result = {}
         self._manual_error = ""
@@ -132,7 +150,50 @@ class RouteAwareDevices(LegacyDevices):
         self._leaving = []  # searches that gave their result; their threads may still be ending
         self._manual_requested_host = ""
         self.discoveryChanged.connect(self.scanStateChanged)
+        self.discoveryChanged.connect(self._refresh_rows)
+        self.changed.connect(self._refresh_rows)
         self._init_discovery_history()
+
+    BEFORE_S = 60
+
+    def _seen_now(self):
+        """What the search found; while it looks again (every 10 s in the open window) also what the one just before it
+        did, so the rows do not blink."""
+        if not self._scanning:
+            return self._discovered
+        before, hosts = {x.get("host"): x for x in self._before}, {x.get("host") for x in self._discovered}
+        # The MACs come at the end of a search (attach_macs): until then the one seen at this address a moment ago.
+        found = [
+            x if x.get("mac") or not before.get(x.get("host"), {}).get("mac") else dict(x, mac=before[x["host"]]["mac"])
+            for x in self._discovered
+        ]
+        return found + [x for x in self._before if x.get("host") not in hosts]
+
+    def _candidate(self, address):
+        """The found camera at this address, or the one «Вказати IP» checked."""
+        found = next((x for x in self._seen_now() if _safe_private_host(x.get("host", "")) == address), None)
+        if not found and _safe_private_host(self._manual_result.get("host", "")) == address:
+            found = self._manual_result
+        return found
+
+    @Property("QVariantList", notify=foundRowsChanged)
+    def foundRows(self):
+        """«Пристрої»: one row a camera (found_rows)."""
+        return self._rows
+
+    def _refresh_rows(self):
+        seen = self._seen_now()
+        me = self.own_station() if self.own_station and any(x.get("pilot") for x in seen) else ""
+        rows = found_rows.rows(self._items, seen, self._saved_for, me)
+        unheard = {r["id"] for r in rows if not r["seen"]}
+        self._silent = unheard if self._count_silent else self._silent & unheard
+        self._count_silent = False
+        for row in rows:
+            if row["id"] in self._silent:
+                row["where"] += " · на останній пошук не відповіла"
+        if rows != self._rows:
+            self._rows = rows
+            self.foundRowsChanged.emit()
 
     def _init_discovery_history(self):
         with self._connect() as db:
@@ -244,6 +305,7 @@ class RouteAwareDevices(LegacyDevices):
             return
         # Тести 2.1.3: system_routes (`route print`) on the screen's thread stood 0.4-2.5 s at start and «Вийти»:
         # the plan is made in the worker.
+        self._before = self._discovered if time.monotonic() - self._ended_at < self.BEFORE_S else []
         self._discovered = []
         self._scanning = True
         self._stage = "Планування"
@@ -253,7 +315,15 @@ class RouteAwareDevices(LegacyDevices):
         self._status = "Скануються лише безпечні приватні маршрути"
         self._scan_note = ""
         self.discoveryChanged.emit()
-        worker = DiscoveryWorker([], plan=lambda: plan_search(interfaces(), system_routes(), self._known_hosts()))
+        worker = DiscoveryWorker(
+            [],
+            plan=lambda: plan_search(interfaces(), system_routes(), self._known_hosts()),
+            saved={
+                x["id"]: (x["host"], known_macs(x))
+                for x in self._items
+                if x.get("id") and x.get("host") and not in_tunnel(x["host"])
+            },
+        )
         self._worker = worker
         worker.progress.connect(self._on_progress)
         worker.live.connect(self._on_live)
@@ -334,12 +404,14 @@ class RouteAwareDevices(LegacyDevices):
         # The same camera answers in the LAN and in the tunnel: the record keeps the LAN one, and a search that was cut
         # short did not look everywhere.
         near = {x.get("cameraId") for x in items if not in_tunnel(x.get("host"))}
+        near |= getattr(self._worker, "held", set())  # there too, only the login failed this time
         for item in items:
             did = self._take(item, tunnel=not cancelled and not error and item.get("cameraId") not in near)
             firmware_device = firmware_device or did
         note = getattr(self._worker, "note", "")
         self._discovered = items
         self._scanning = False
+        self._ended_at, self._count_silent = time.monotonic(), not cancelled and not error
         self._let_go(self._worker)
         self._worker = None
         self._stage = "Скасовано" if cancelled else ("Помилка" if error else "Готово")
@@ -436,7 +508,7 @@ class RouteAwareDevices(LegacyDevices):
         if not result.get("openipc") or not result.get("identityVerified"):
             self._set_manual("error", "", "Невірний логін/пароль або OpenIPC не підтверджено")
             return ""
-        seen = next((x for x in self._discovered if x.get("host") == address), None) or self._manual_result or {}
+        seen = next((x for x in self._seen_now() if x.get("host") == address), None) or self._manual_result or {}
         if seen.get("host") == address and seen.get("mac"):
             result["mac"] = seen["mac"]
         self._manual_result = result
@@ -456,9 +528,7 @@ class RouteAwareDevices(LegacyDevices):
         if not address:
             self._set_manual("error", "", "Некоректна адреса камери")
             return ""
-        candidate = next((x for x in self._discovered if _safe_private_host(x.get("host", "")) == address), None)
-        if not candidate and _safe_private_host(self._manual_result.get("host", "")) == address:
-            candidate = self._manual_result
+        candidate = self._candidate(address)
         identity = (
             normalize_openipc_identity(candidate.get("identity", {}), candidate.get("evidence", []))
             if candidate
@@ -520,11 +590,7 @@ class RouteAwareDevices(LegacyDevices):
     @Slot(str, result="QVariantMap")
     def onboardingReadiness(self, host):
         address = _safe_private_host(host)
-        candidate = next(
-            (item for item in self._discovered if _safe_private_host(item.get("host", "")) == address), None
-        )
-        if not candidate and _safe_private_host(self._manual_result.get("host", "")) == address:
-            candidate = self._manual_result
+        candidate = self._candidate(address)
         if not candidate:
             return camera_onboarding(None)
         identity = normalize_openipc_identity(candidate.get("identity", {}), candidate.get("evidence", []))
@@ -533,11 +599,7 @@ class RouteAwareDevices(LegacyDevices):
     @Slot(str)
     def stageDiscovered(self, host):
         address = _safe_private_host(host)
-        candidate = next(
-            (item for item in self._discovered if _safe_private_host(item.get("host", "")) == address), None
-        )
-        if not candidate and _safe_private_host(self._manual_result.get("host", "")) == address:
-            candidate = self._manual_result
+        candidate = self._candidate(address)
         if not candidate:
             return
         identity = normalize_openipc_identity(candidate.get("identity", {}), candidate.get("evidence", []))
@@ -588,7 +650,7 @@ class RouteAwareDevices(LegacyDevices):
             return False
         self._remember_host(host, False)
         self._load()
-        self.changed.emit()
+        self._tell()
         self.deviceUpdated.emit()
         return True
 

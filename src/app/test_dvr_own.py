@@ -529,6 +529,12 @@ def test_the_rescuer_and_the_recorder_never_meet_in_the_sounds_encoder(tmp_path)
         with writer._ears, ThreadPoolExecutor(1) as rescuer:  # the recorder's thread is inside
             assert rescuer.submit(writer.close, False).result(10)
         writer.catch_up()  # and goes on: the file takes no more
+        writer._copy_silence(1)  # each way into the file, whichever the clock let catch_up() take
+        real(bytes(2 * record_writer.SOUND_PIECE))
+        writer.picture(dvr_own.to_av(av, np, picture(40)), 800_000)
+        writer.sound(b"\1\0" * 4800, 3_601_000_000)
+        writer._put(writer._context.encode(None))
+        assert not writer.close(False), "the rescuer did it"
         return writer._shut
 
     assert on_its_own_thread(job) and disk.finish(10)
@@ -638,6 +644,53 @@ def test_a_disk_that_fills_up_moves_the_record_to_the_spare_folder(make, tmp_pat
     assert "запасній папці" in runtime.status
     runtime.shutdown()
     assert len(numbers(next(spare.glob("*.mp4")))[0]) > 30
+
+
+@pytest.mark.parametrize("recorder", ("own", "spare"))
+def test_a_recording_is_never_written_over_whatever_the_disk_said_of_its_name(make, tmp_path, monkeypatch, recorder):
+    """Third review of PR 1086: one wrong «no such file» at the split of 4 GB, and the new file began over the one being
+    recorded."""
+    import dvr_runtime
+    import dvr_spare
+
+    runtime = make()
+    if recorder == "spare":
+        runtime._own_factory = dvr_spare.SpareRecorderPipeline
+    assert runtime.start()
+    fly(runtime, 0, 60)
+    first, live = runtime._pipeline, runtime.current_path()
+    assert until(lambda: live.exists() and live.stat().st_size)
+    real = Path.exists
+    monkeypatch.setattr(Path, "exists", lambda self, **kwargs: self != live and real(self, **kwargs))
+    monkeypatch.setattr(dvr_runtime, "FILE_LIMIT", 1)
+    monkeypatch.setattr(dvr_runtime, "_on_fat", lambda folder: runtime._parts == 1)
+    runtime._look_size()
+    assert until(lambda: runtime._parts == 2)
+    fly(runtime, 60, 100)
+    second = live.with_name(live.stem + "_2.mp4")
+    assert until(lambda: second.exists() and second.stat().st_size)
+    runtime._tick()
+    assert runtime.current_path() == second, "the station knows the name it got"
+    runtime.stop()
+    assert until(lambda: runtime.canStart)
+    assert until(lambda: first.done)
+    found = numbers(live)[0]
+    assert found == list(range(60)), "the file before is whole"
+    assert numbers(second)[0][-1] == 159
+    assert runtime.status == "Запис збережено частинами (2): " + f"{live.name}, {second.name}"
+
+
+def test_camera_twos_file_is_not_written_over_either(tmp_path):
+    import dvr
+
+    there = tmp_path / "f_thermal.mp4"
+    there.write_bytes(b"another flight")
+    disk = crash_mp4.DiskFile(there)
+    disk.write(b"pictures")
+    assert disk.finish(5) and not disk.problem
+    assert there.read_bytes() == b"another flight"
+    assert disk.path.name == "f_thermal_2.mp4" and disk.path.read_bytes() == b"pictures"
+    assert dvr.belongs_to(disk.path, [tmp_path / "f.mp4"]), "still beside its main record in the list"
 
 
 @pytest.mark.parametrize("kind", list(dvr_own.LAYOUTS), ids=lambda k: k.name)

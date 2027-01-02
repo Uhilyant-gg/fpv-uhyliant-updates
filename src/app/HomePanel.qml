@@ -41,9 +41,22 @@ Item {
  function cameraPresence(id) { return (connectionsRuntime.presence || {})[id] || "offline" }
  // Not heard yet = not folded away: «Не в мережі» only for those that stayed silent.
  // Those that answer stand before those still being checked.
- readonly property var onlineCameras: devicesModel.homeItems.filter(function(x) { return ["offline", "checking"].indexOf(root.cameraPresence(x.id)) < 0 })
-  .concat(devicesModel.homeItems.filter(function(x) { return root.cameraPresence(x.id) === "checking" }))
- readonly property var offlineCameras: devicesModel.homeItems.filter(function(x) { return root.cameraPresence(x.id) === "offline" })
+ readonly property var onlineNow: {
+  var cameras = devicesModel.homeItems
+  return cameras.filter(function(x) { return ["offline", "checking"].indexOf(root.cameraPresence(x.id)) < 0 })
+   .concat(cameras.filter(function(x) { return root.cameraPresence(x.id) === "checking" }))
+ }
+ readonly property var offlineNow: devicesModel.homeItems.filter(function(x) { return root.cameraPresence(x.id) === "offline" })
+ // The same cameras keep their cards: a new list, equal or not, builds every card anew, and «connectionsRuntime» tells of
+ // its statuses in every change of a flight (20-30 ms of the screen's thread, also while this page is hidden).
+ property var onlineCameras: []
+ property var offlineCameras: []
+ function sameCameras(a, b) {
+  var flat = function(list) { return JSON.stringify(list, function(key, value) { return ["active", "lastObservedAt", "lastSeenAddress"].indexOf(key) >= 0 ? undefined : value }) }
+  return flat(a) === flat(b)
+ }
+ onOnlineNowChanged: if (!sameCameras(onlineNow, onlineCameras)) onlineCameras = onlineNow
+ onOfflineNowChanged: if (!sameCameras(offlineNow, offlineCameras)) offlineCameras = offlineNow
  // «нове» on «Що нового»: a version whose notes the pilot has not opened from this screen (remembered on this PC).
  readonly property string newestVersion: ["available", "download", "ready"].indexOf(updater.updateState) >= 0 && updater.availableVersion
                                          ? updater.availableVersion : updater.currentVersion
@@ -63,13 +76,9 @@ Item {
 
  function canEnterFpv(deviceId) {
   if (!deviceId) return false
-  for (var i = 0; i < devicesModel.items.length; i++) {
-   if (devicesModel.items[i].id !== deviceId) continue
-   for (var n = 0; n < devicesModel.streams.length; n++)
-    if (devicesModel.streams[n].device_id === deviceId && devicesModel.streams[n].enabled === true) return true
-   return false
-  }
-  return false
+  // Taken once: QML reads the whole list of Python again for every element of a list property (devices.archivedList).
+  var items = devicesModel.items, streams = devicesModel.streams
+  return items.some(function(x) { return x.id === deviceId }) && streams.some(function(x) { return x.device_id === deviceId && x.enabled === true })
  }
  function connectionState(deviceId, key) {
   return (((connectionsRuntime.statuses[deviceId] || {})[key]) || {}).state || ""
@@ -81,7 +90,7 @@ Item {
  // The flight screen gets only a prepared camera (owner, 2026-12-05 «менше кнопок»): «Почати політ» waits for
  // «Підготовка камери». {} = nothing to wait for. A flight controller is never needed for it (owner).
  readonly property bool prepareKnown: typeof cameraPrepare !== "undefined" && cameraPrepare !== null
- function prepareBlock(deviceId) { return prepareKnown && deviceId ? (cameraPrepare.states, devicesModel.items, cameraPrepare.blockFor(deviceId)) : ({}) }
+ function prepareBlock(deviceId) { return prepareKnown && deviceId ? (cameraPrepare.states, devicesModel.items, devicesModel.activeId, cameraPrepare.blockFor(deviceId)) : ({}) }
  // A camera of ours on an older build of the pinned family (owner, 2026-12-07 «Б»): stays here, flight waits,
  // the update only in the camera's ⚙ (cameraAdd.update: one question, then the network flash and «Підготовка»).
  readonly property bool addKnown: typeof cameraAdd !== "undefined" && cameraAdd !== null
@@ -130,6 +139,7 @@ Item {
   if (!canFly(deviceId)) return
   connectDevice(deviceId)
  }
+ function seenWords(id, looked) { var at = devicesModel.seenAt(id); return at ? " · " + root.lastSeenText(at) : "" }
  function lastSeenText(seconds) {
   if (!seconds) return "ще не виходила на зв’язок"
   var age = Math.max(0, Date.now() / 1000 - seconds)
@@ -611,8 +621,9 @@ Item {
     Rectangle {
      objectName: "homePasswordsUnsaved"
      // In the cloud the passwords sync by themselves: nothing to save (audit E4).
+     // With no device listed there is nothing whose password a copy would hold (bench 2.1.54, empty data).
      visible: typeof dataTransfer !== "undefined" && dataTransfer !== null && dataTransfer.passwordsUnsaved
-       && !(typeof cloudAccount !== "undefined" && cloudAccount !== null && (cloudAccount.state === "on" || cloudAccount.state === "offline"))
+       && devicesModel.items.length > 0 && !(typeof cloudAccount !== "undefined" && cloudAccount !== null && (cloudAccount.state === "on" || cloudAccount.state === "offline"))
      Layout.fillWidth: true
      implicitHeight: 52
      radius: 10
@@ -811,7 +822,7 @@ Item {
            NumberAnimation { to: 0.25; duration: 600 }
            NumberAnimation { to: 1; duration: 600 }
           }
-          HoverHint { text: cameraCell.checking ? "Перевіряю, чи увімкнена камера…" : cameraCell.restarting ? "Камера повернеться сама приблизно за хвилину." : (cameraCell.modelData.healthLabel || "") + (cameraCell.modelData.lastObservedAt ? " · " + root.lastSeenText(cameraCell.modelData.lastObservedAt) : "") }
+          HoverHint { text: cameraCell.checking ? "Перевіряю, чи увімкнена камера…" : cameraCell.restarting ? "Камера повернеться сама приблизно за хвилину." : (cameraCell.modelData.healthLabel || "") + root.seenWords(cameraCell.modelData.id, connectionsRuntime.statuses) }
          }
          ColumnLayout {
           spacing: 0
@@ -1054,13 +1065,14 @@ Item {
        PlainText { Layout.alignment: Qt.AlignHCenter; text: "◉"; color: theme.textFaint; font.pixelSize: 40 }
        PlainText {
         Layout.alignment: Qt.AlignHCenter
-        text: devicesModel.pendingCount ? "Камера проходить перевірку" : (devicesModel.archivedItems.length ? "Усі пристрої в архіві" : "Пристроїв ще не додано")
+        text: devicesModel.pendingCount ? (devicesModel.pendingCount > 1 ? "Камери ще не додано" : "Камеру ще не додано") : (devicesModel.archivedItems.length ? "Усі пристрої в архіві" : "Пристроїв ще не додано")
         color: theme.text; font.pixelSize: 21; font.bold: true
        }
        PlainText {
         Layout.fillWidth: true
         text: devicesModel.pendingCount
-         ? "На головний екран пристрій потрапить після підтвердження прошивки та відео."
+         // Nothing is being checked from here: the camera may be off or in the group's network (bench 2.1.54).
+         ? "Камера з’явиться тут, коли її додано. Увімкніть її в тій самій мережі, що й цей комп’ютер (камеру групи — у мережі групи), і натисніть «＋ Додати пристрій»."
          : account.accounts.length > 0 && !account.hasServer ? "Спершу додайте сервер: камери належать йому. Кнопка «＋ Додати сервер» — вище."
          : "Увімкніть пристрій у тій самій мережі, що й цей комп’ютер. Натисніть «＋ Додати пристрій» — станція знайде його сама."
         color: theme.textDim; font.pixelSize: 15; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter

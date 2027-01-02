@@ -171,3 +171,16 @@ def test_an_ipv6_way_or_a_mapped_address():
     assert side._host == "10.0.0.5"
     side.watch("2001:db8::1")
     assert side._host == ""
+
+
+def test_a_frame_after_its_moment_counts_by_when_it_is_really_shown():
+    """A frame due in the past is shown at once: its delay is up to now, never «−450 мс» before it was captured."""
+    side = FakeSidecar()
+    clock = Clock()
+    sync = ss.StreamSync(side, clock)
+    sync.enabled = False
+    for n in range(60):
+        clock.t = 99.0 + 1.0 + n * 0.033333 + 0.040
+        sync.delay("main", n * 3000, clock.t - 0.5)
+    side.offset_s, side.camera_s = -99.0, 3.0
+    assert abs(sync.lags_ms()["main"] - 40.0) < 1.0

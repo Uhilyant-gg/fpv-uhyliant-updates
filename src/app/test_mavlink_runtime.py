@@ -1,9 +1,13 @@
+import itertools
 import unittest
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
 from PySide6.QtCore import QCoreApplication
+from flight_alerts import evaluate_alerts
+from flight_time_left import TimeLeftEstimator
 from mavlink_runtime import MavlinkRuntime, MavlinkWorker, _bearing_deg
+from preflight_check import problems
 
 _app = QCoreApplication.instance() or QCoreApplication([])
 
@@ -184,6 +188,290 @@ class Tests(unittest.TestCase):
         self.assertFalse(snapshot['freshness']['batteryVoltage'])
         self.assertTrue(snapshot['freshness']['current'])
         self.assertEqual(snapshot['current'], 1.0)
+
+    def test_a_second_battery_is_not_mixed_with_the_first(self):
+        def status(number, mah):
+            return SimpleNamespace(
+                get_type=lambda: 'BATTERY_STATUS',
+                id=number,
+                voltages=[4000] * 4,
+                current_battery=1000,
+                battery_remaining=80 - number,
+                current_consumed=mah,
+            )
+
+        worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
+        worker._account = lambda *_: True
+        for message in (status(1, 7), status(0, 500), status(1, 8)):
+            worker._handle(message)
+        self.assertEqual((worker._data['consumedMah'], worker._data['batteryRemaining']), (500, 80))
+        worker.forget_controller()
+        worker._handle(status(1, 9))
+        self.assertEqual(worker._data['consumedMah'], 9, 'a drone whose only battery has another number')
+
+    def test_the_voltage_of_two_batteries_does_not_take_turns(self):
+        """PX4 tells the emptiest battery's voltage in SYS_STATUS and every battery's own in BATTERY_STATUS."""
+
+        def system(volts):
+            return SimpleNamespace(
+                get_type=lambda: 'SYS_STATUS', voltage_battery=volts, current_battery=900, battery_remaining=40
+            )
+
+        def battery(number, volts):
+            return SimpleNamespace(
+                get_type=lambda: 'BATTERY_STATUS',
+                id=number,
+                voltages=[volts, 65535],
+                current_battery=900,
+                battery_remaining=40,
+                current_consumed=500,
+            )
+
+        def shown(autopilot, *messages):
+            worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
+            worker._account = lambda *_: True
+            worker._data['autopilotType'] = autopilot
+            seen = []
+            for message in messages:
+                worker._handle(message)
+                seen.append(worker._data.get('batteryVoltage'))
+            return worker, seen
+
+        flight = (battery(0, 46900), battery(1, 50900), system(50900), battery(0, 46800), system(50900))
+        worker, seen = shown('PX4', *flight)
+        self.assertEqual(seen, [46.9, 46.9, 46.9, 46.8, 46.8])
+        worker._battery_heard[0] = (time.monotonic() - 60, 0.5)
+        worker._battery_says['batteryVoltage'] = time.monotonic() - 60
+        worker._handle(system(45000))
+        self.assertEqual(worker._data['batteryVoltage'], 45, 'its own message has stopped')
+        # One battery: both tell of it, the newer one counts, so a falling voltage is never late.
+        self.assertEqual(shown('PX4', battery(0, 46900), system(43000))[1], [46.9, 43])
+        # ArduPilot's SYS_STATUS is the first battery's: a fall is not late with two batteries either.
+        ardupilot = shown('ARDUPILOTMEGA', battery(0, 46900), battery(1, 50900), system(43000))[1]
+        self.assertEqual(ardupilot, [46.9, 46.9, 43])
+
+    def test_the_cells_after_the_tenth_are_counted(self):
+        """12S with its cells told one by one: 10 in «voltages», the rest in «voltages_ext»; 39 V took turns with 46,8 V."""
+        worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
+        worker._account = lambda *_: True
+        for number in (0, 1):
+            worker._handle(
+                SimpleNamespace(
+                    get_type=lambda: 'BATTERY_STATUS',
+                    id=number,
+                    voltages=[3900] * 10,
+                    voltages_ext=[3900, 3900, 0, 0],
+                    current_battery=900,
+                    battery_remaining=40,
+                    current_consumed=500,
+                )
+            )
+        self.assertAlmostEqual(worker._data['batteryVoltage'], 46.8)
+        self.assertEqual((worker._data['cellCount'], worker._data['cellVoltage']), (12, 3.9))
+        other = worker._other_batteries[1][1]
+        self.assertEqual((round(other['batteryVoltage'], 1), other['cellCount']), (46.8, 12))
+
+    def test_sys_status_of_another_battery_does_not_take_turns_with_battery_status(self):
+        """PX4 with two batteries (second review of PR 1085): the percent jumped 80 → 40 → 80, with one battery's mAh."""
+
+        def system(percent):
+            return SimpleNamespace(
+                get_type=lambda: 'SYS_STATUS', voltage_battery=15000, current_battery=900, battery_remaining=percent
+            )
+
+        def battery(percent, amps=1000):
+            return SimpleNamespace(
+                get_type=lambda: 'BATTERY_STATUS',
+                id=0,
+                voltages=[4000] * 4,
+                current_battery=amps,
+                battery_remaining=percent,
+                current_consumed=500,
+            )
+
+        worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
+        worker._account = lambda *_: True
+        seen = []
+        for message in (system(40), battery(-1, -1), system(40), battery(80), system(40), battery(79), system(40)):
+            worker._handle(message)
+            seen.append((worker._data['batteryRemaining'], worker._data['current']))
+        self.assertEqual(seen, [(40, 9), (40, 9), (40, 9), (80, 10), (80, 10), (79, 10), (79, 10)])
+        worker.forget_controller()
+        worker._handle(system(40))
+        self.assertEqual(worker._data['batteryRemaining'], 40, 'a drone that sends only this one')
+
+    def battery_drone(self, messages, ground=0):
+        """One sample a second of ("sys" or a battery's number, percent, volts a cell[, function[, cells]]); the last snapshot.
+        (None, seconds) = nothing comes so long, ("new",) = another connection. The first ``ground`` messages: motors off."""
+        worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
+        worker._account = lambda *_: True
+        at = 1000
+        for turn, message in enumerate(messages):
+            if message[0] == 'new':
+                worker.forget_controller()
+                continue
+            at += message[1] if message[0] is None else 1
+            if message[0] is None:
+                continue
+            who, percent, cell, *function = message
+            common = {'battery_remaining': percent, 'current_battery': 1000}
+            if who == 'sys':
+                msg = SimpleNamespace(get_type=lambda: 'SYS_STATUS', voltage_battery=int(cell * 4000), **common)
+            else:
+                msg = SimpleNamespace(
+                    get_type=lambda: 'BATTERY_STATUS',
+                    id=who,
+                    voltages=[round(cell * 1000)] * (function[1] if function[1:] else 4),
+                    current_consumed=500,
+                    battery_function=function[0] if function else 0,
+                    **common,
+                )
+            with patch('mavlink_runtime.time.monotonic', return_value=float(at)):
+                worker._last_heartbeat = float(at)
+                worker._data['armed'] = turn >= ground
+                worker._handle(msg)
+                worker._field_seen['armed'] = worker._seen['heartbeat'] = float(at)
+                snapshot = worker._snapshot()
+        return snapshot
+
+    def battery_alarm(self, messages, ground=0):
+        alerts = evaluate_alerts(self.battery_drone(messages, ground), {'cellVoltageMin': 3.5})
+        return [a['text'] for a in alerts if a['code'] == 'cell-voltage-low']
+
+    def test_the_alarm_hears_the_weaker_of_two_batteries(self):
+        """First review of PR 1091: the second battery's own figures went nowhere, and the alarm was silent."""
+        px4 = [('sys', 8, 3.8), (0, 60, 3.8), (1, 8, 3.6)] * 3
+        ardupilot = [('sys', 60, 3.8), (0, 60, 3.8), (1, 40, 3.3)] * 3
+        for turn in range(3):  # whatever comes last
+            self.assertEqual(self.battery_alarm(px4[turn:]), ['Батарея розряджена: 8%'], turn)
+            self.assertEqual(self.battery_alarm(ardupilot[turn:]), ['Низька напруга: 3,30 В на банку'], turn)
+            self.assertEqual(self.battery_drone(px4[turn:])['batteryRemaining'], 60, 'one battery for the time left')
+        self.assertEqual(self.battery_alarm([(0, 60, 3.8), (1, 12, 3.6), (2, 5, 3.6)]), ['Батарея розряджена: 5%'])
+        self.assertEqual(self.battery_alarm([(0, 7, 3.6), (1, 12, 3.6)]), ['Батарея розряджена: 7%'])
+        self.assertEqual(self.battery_alarm([(0, 60, 3.8), (1, 5, 3.2, 4)]), [], "the payload's own battery")
+
+    def test_a_dying_avionics_battery_is_heard(self):
+        """Second review of PR 1091: only the payload's battery (function 4) is left out."""
+        drone = self.battery_drone([(0, 60, 3.8), (1, 8, 3.6, 3)] * 3)
+        self.assertEqual(self.battery_alarm([(0, 60, 3.8), (1, 8, 3.6, 3)] * 3), ['Батарея розряджена: 8%'])
+        self.assertEqual([p['short'] for p in problems({}, drone, {})], ['Батарея: 8 %'])
+        self.assertEqual(problems({}, self.battery_drone([(0, 60, 3.8), (1, 8, 3.2, 4)] * 3), {}), [])
+
+    def test_the_preflight_check_hears_the_lowest_cell_of_two_batteries(self):
+        drone = self.battery_drone([(0, 90, 3.9), (1, 40, 3.3)] * 3)
+        self.assertEqual([p['short'] for p in problems({}, drone, {})], ['Батарея: 3,30 В/банку'])
+        # Only a total voltage: the first battery's cells, where that can be.
+        drone = self.battery_drone([(0, 90, 3.9), (1, 40, 13.2, 0, 1)] * 3)
+        self.assertEqual([p['short'] for p in problems({}, drone, {})], ['Батарея: 3,30 В/банку'])
+
+    def test_a_battery_without_its_own_cells_is_not_judged_by_an_impossible_voltage(self):
+        """Second review of PR 1091: a healthy 3S beside a 6S gave «2,05 В на банку» for the whole flight."""
+        for volts in (12.3, 0.3):  # a 3S beside a 6S; a battery monitor with nothing on it
+            pair = [(0, 90, 3.9, 0, 6), (1, 100, volts, 0, 1)] * 3
+            self.assertEqual(self.battery_alarm(pair), [], volts)
+            self.assertEqual(problems({}, self.battery_drone(pair), {}), [], volts)
+        self.assertEqual(
+            self.battery_alarm([(0, 90, 3.9, 0, 6), (1, 7, 12.3, 0, 1)] * 3), ['Батарея розряджена: 7%'], 'its percent'
+        )
+        low = [(0, 90, 3.9, 0, 6), (1, 40, 19.8, 0, 1)] * 3
+        self.assertEqual(self.battery_alarm(low), ['Низька напруга: 3,30 В на банку'], 'an equal pack')
+        for volts, text in ((12.3, []), (19.8, ['Низька напруга: 19,8 В (поріг польотника 21,0 В)'])):
+            drone = self.battery_drone([(0, 90, 24.0, 0, 1), (1, 40, volts, 0, 1)] * 3) | {'fcLowVolt': 21.0}
+            alerts = evaluate_alerts(drone, {'cellVoltageMin': 3.5})
+            self.assertEqual(
+                [a['text'] for a in alerts if a['code'] == 'cell-voltage-low'], text, "the pack's threshold"
+            )
+
+    @staticmethod
+    def pair(volts, cells=6):
+        """The first battery healthy; the second tells only its total voltage."""
+        return [(0, 90, 3.9, 0, cells), (1, 40, volts, 0, 1)] * 3
+
+    def test_a_battery_with_only_its_total_voltage_alarms_to_the_end(self):
+        """Third review of PR 1091: silent again as soon as it sank under 3.0 V a cell."""
+        told, pack = [], []
+        for cell in (3.8, 3.3, 2.9, 2.6, 0.1):  # the last one: its wire came off in flight
+            told += self.pair(6 * cell)
+            pack += [(0, 90, 24.0, 0, 1), (1, 40, 6 * cell, 0, 1)] * 3
+            words = f'{cell:.2f}'.replace('.', ',')
+            low, drone = cell < 3.5, self.battery_drone(told)
+            self.assertEqual(self.battery_alarm(told), [f'Низька напруга: {words} В на банку'] * low, cell)
+            self.assertEqual([p['short'] for p in problems({}, drone, {})], [f'Батарея: {words} В/банку'] * low)
+            self.assertEqual([round(b['cellVoltage'] or 0, 2) for b in drone['otherBatteries']], [cell])
+            alerts = evaluate_alerts(self.battery_drone(pack) | {'fcLowVolt': 21.0}, {'cellVoltageMin': 3.5})
+            self.assertEqual(len([a for a in alerts if a['code'] == 'cell-voltage-low']), low, ('the pack', cell))
+        # A link lost in flight does not start the memory anew.
+        self.assertEqual(
+            self.battery_alarm(self.pair(22.8) + [(None, 60)] + self.pair(17.4)), ['Низька напруга: 2,90 В на банку']
+        )
+
+    def test_another_battery_or_connection_starts_the_memory_of_its_voltage_anew(self):
+        six, three = self.pair(22.8), self.pair(12.3)
+        for between in ([('new',)], [(1, 0, 0.3, 0, 1)], [(None, 20)], []):
+            told = six + between + three
+            self.assertEqual(self.battery_alarm(told, ground=len(told) - 1), [], between)
+            self.assertEqual(problems({}, self.battery_drone(told, ground=len(told) - 1), {}), [], between)
+
+    def test_the_payloads_battery_is_never_the_main_one_beside_another(self):
+        payload, flight = (0, 20, 3.6, 4), (1, 70, 3.9)
+        for told in ([payload, flight] * 3, [flight, payload] * 3):
+            self.assertEqual(self.battery_drone(told)['batteryRemaining'], 70)
+        silent = [(0, 70, 3.9), (1, 20, 3.6, 4)] * 3 + [(1, 20, 3.6, 4)] * 8
+        self.assertIsNone(self.battery_drone(silent)['batteryRemaining'], 'the flight battery fell silent')
+        self.assertEqual(self.battery_drone([payload] * 3)['batteryRemaining'], 20, 'the only one there is')
+
+    def test_batteries_told_seconds_apart_do_not_take_turns(self):
+        """A slow link: each battery every 6 or 12 s, SYS_STATUS every second (PX4's is of the emptiest battery)."""
+        for every, other_at, px4 in itertools.product((6, 12), (1, 3, 5, 6), (False, True)):
+            worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
+            worker._account = lambda *_: True
+            estimator, silent, seen, shown = TimeLeftEstimator(), 0, set(), []
+            for t in range(300):
+                first, second = 90 - t / 6, 9
+                messages = [('sys', second if px4 else first)]
+                messages += [(0, first)] * (t % every == 0) + [(1, second)] * ((t - other_at) % every == 0)
+                with patch('mavlink_runtime.time.monotonic', return_value=1000.0 + t):
+                    for who, percent in messages:
+                        common = {'battery_remaining': round(percent), 'current_battery': 2000}
+                        msg = SimpleNamespace(voltage_battery=15200, get_type=lambda: 'SYS_STATUS', **common)
+                        if who != 'sys':
+                            msg = SimpleNamespace(
+                                get_type=lambda: 'BATTERY_STATUS',
+                                id=who,
+                                voltages=[3800] * 4,
+                                current_consumed=int(t * 20 / 3.6),
+                                **common,
+                            )
+                        worker._handle(msg)
+                    worker._last_heartbeat = 1000.0 + t
+                    worker._data.update(armed=True, autopilotType='ARDUPILOTMEGA')
+                    worker._field_seen['armed'] = worker._seen['heartbeat'] = 1000.0 + t
+                    snapshot = worker._snapshot()
+                estimator.feed(snapshot, float(t))
+                if t < 30:
+                    continue  # how often each comes is not known yet
+                seen.add(None if snapshot['batteryRemaining'] is None else snapshot['batteryRemaining'] > 20)
+                alarm = [a['text'] for a in evaluate_alerts(snapshot, {'cellVoltageMin': 3.5})]
+                silent += 'Батарея розряджена: 9%' not in alarm
+                if t >= 100:
+                    figure = estimator.estimate(float(t), 0, 0)
+                    shown.append(figure['seconds'] / (first * 6) if figure['available'] else None)
+            case = (every, other_at, px4)
+            self.assertEqual((seen, silent), ({True}, 0), case)
+            self.assertTrue(all(ratio is not None and 0.75 < ratio < 1.25 for ratio in shown), (case, shown))
+
+    def test_no_order_of_the_battery_messages_loses_the_alarm(self):
+        for weak, order in itertools.product(('sys', 0, 1), itertools.permutations(('sys', 0, 1))):
+            messages = [(who, 8 if who == weak else 60, 3.8) for who in order] * 2
+            self.assertEqual(self.battery_alarm(messages), ['Батарея розряджена: 8%'], (weak, order))
+
+    def test_battery_status_that_stops_gives_way_to_sys_status(self):
+        both = [('sys', 50, 3.8), (0, 50, 3.8)] * 3
+        self.assertEqual(self.battery_drone(both + [('sys', 9, 3.6)] * 3)['batteryRemaining'], 50, 'not for 5 s')
+        later = self.battery_drone(both + [('sys', 9, 3.6)] * 8)
+        self.assertEqual((later['batteryRemaining'], later['current']), (9, 10))
+        # The first battery fell silent, the second did not.
+        self.assertEqual(self.battery_drone([(0, 60, 3.8)] * 3 + [(1, 40, 3.7)] * 8)['batteryRemaining'], 40)
 
     def test_battery_status_gives_cells_and_consumed(self):
         worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)

@@ -529,7 +529,15 @@ Item {
   return "Летіти ще: " + (t.rough ? "≈" : "") + t.text + (t.rough ? " (за напругою)" : "")
  }
  function osdInk(name) { return String(root.levelColor(root.tileLevel(name))).replace("#", "").slice(-6) }
- property var tiles: [
+ // One snapshot of the drone changes a dozen values, each with its own signal, and every signal rebuilt the whole list
+ // with every tile (115-230 ms on the screen's thread at the first data). The first one that matters here now only
+ // marks the list; it is rebuilt once, at the end of the same call (TelemetryFields.told). ``tiles`` takes only a new
+ // list: a binding that gives the same one again would still wake every tile.
+ property var tiles: []
+ onTilesNextChanged: if (root.tilesNext !== root.tiles) root.tiles = root.tilesNext
+ readonly property var tilesNext: {
+  if (telemetry.telling && telemetry.telling()) { var end = telemetry.told; return root.tiles }
+  return [
   {name:"link", data:telemetry.connected === true, group:"top-left", defaultX:5, defaultY:5, text:root.linkLabel() + root.linkDetails()},
   {name:"arm", data:root.has("armed", telemetry.armed), group:"top-left", defaultX:5, defaultY:11, text:"Мотори: " + (telemetry.connected !== true ? "—" : ((telemetry.freshness || {}).armed === false ? "застаріло" : (telemetry.armed === null || telemetry.armed === undefined ? "—" : (telemetry.armed ? "увімкнені" : "вимкнені"))))},
   {name:"mode", data:root.has("flightMode", telemetry.flightMode), group:"top-left", defaultX:5, defaultY:17, text:"Режим: " + root.modeName(root.telemetryText("flightMode", telemetry.flightMode))},
@@ -547,7 +555,8 @@ Item {
   {name:"homeDistance", data:root.has("homeDistance", root.homeDistanceValue), group:"bottom-left", defaultX:5, defaultY:59, text:"До точки повернення: " + root.telemetryText("homeDistance", root.homeDistanceValue, " м", 0) + root.homeArrow()},
   // Shown while flying even before it knows (then «рахую…» / «—»); the mouse over it tells what it is based on.
   {name:"timeLeft", data:(root.timeLeft || {}).available === true || (telemetry.connected === true && telemetry.armed === true), group:"top-right", defaultX:5, defaultY:95, text:root.timeLeftLine(), hint:(root.timeLeft || {}).hint || ""}
- ]
+  ]
+ }
  property var visibleTiles: root.tiles.filter(function(tileData) { return root.elementEnabled(tileData.name) && (root.editing || tileData.data) })
  // The order of a corner's stack (owner 2026-12-10): what belongs together stands together — the controls and the
  // link, then mode and ARM; battery, time left, GPS; altitude, speed, heading, home.
@@ -894,12 +903,13 @@ Item {
   }
   // Pixels below the centre (along the turned picture) where the horizon lies.
   readonly property real offset: focal * Math.tan(elevation * Math.PI / 180)
-  // What stays on the screen: drawn again only when the look or the size changes.
+  // What stays on the screen: drawn again only when the look or the size changes. Every ``key`` is a text: a list is a new
+  // one each time something is told, the same or not (the compass scale was drawn three times at every opening).
   Canvas {
    id: horizonFixed
    objectName: "osd-horizon-fixed"
    anchors.fill: parent
-   property var key: [horizon.type, horizon.cx, horizon.cy, horizon.half, horizon.lw, String(horizon.ink), horizon.fontPx]
+   property string key: [horizon.type, horizon.cx, horizon.cy, horizon.half, horizon.lw, String(horizon.ink), horizon.fontPx].join()
    onKeyChanged: requestPaint()
    onPaint: {
     var ctx = getContext("2d")
@@ -927,7 +937,7 @@ Item {
     y: -height / 2 + offsetShown
     property real offsetShown: horizon.offset
     Behavior on offsetShown { NumberAnimation { duration: 50 } }
-    property var key: [horizon.type, horizon.half, horizon.lw, String(horizon.ink), width, height]
+    property string key: [horizon.type, horizon.half, horizon.lw, String(horizon.ink), width, height].join()
     onKeyChanged: requestPaint()
     onPaint: {
      var ctx = getContext("2d")
@@ -951,7 +961,7 @@ Item {
      width: parent.width; height: Math.ceil(2 * 82 * horizon.ppd)
      x: 0
      y: parent.height / 2 - height / 2 + horizonCanvas.offsetShown
-     property var key: [horizon.type, horizon.half, horizon.ppd, horizon.lw, String(horizon.ink), horizon.fontPx, width, height, parent.visible]
+     property string key: [horizon.type, horizon.half, horizon.ppd, horizon.lw, String(horizon.ink), horizon.fontPx, width, height, parent.visible].join()
      onKeyChanged: if (parent.visible) requestPaint()
      onPaint: {
       var ctx = getContext("2d")
@@ -969,7 +979,7 @@ Item {
    width: 2 * horizon.half + 4; height: width
    x: horizon.cx - width / 2; y: horizon.cy - height / 2
    rotation: attitude.rotation
-   property var key: [horizon.half, String(horizon.ink)]
+   property string key: [horizon.half, String(horizon.ink)].join()
    onKeyChanged: requestPaint()
    onPaint: {
     var ctx = getContext("2d")
@@ -1086,7 +1096,7 @@ Item {
     // −60…420°: wherever the heading is, the window shows a whole piece.
     width: Math.ceil(480 * compass.ppd); height: parent.height
     x: Math.round((compass.width / 2 - (compass.heading + 60) * compass.ppd) * 2) / 2
-    property var key: [compass.ppd, height, String(compass.ink), compass.k, root.compassShows("cardinal"), root.compassShows("degrees")]
+    property string key: [compass.ppd, height, String(compass.ink), compass.k, root.compassShows("cardinal"), root.compassShows("degrees")].join()
     onKeyChanged: requestPaint()
     onPaint: {
      var ctx = getContext("2d")
@@ -1133,7 +1143,7 @@ Item {
    z: 2
    width: 12 * compass.k; height: compass.pointerHeight + 1
    x: (compass.width - width) / 2; y: compass.boxHeight - 1
-   property var key: [String(compass.ink), width, height]
+   property string key: [String(compass.ink), width, height].join()
    onKeyChanged: requestPaint()
    onPaint: {
     var ctx = getContext("2d")
@@ -1155,7 +1165,7 @@ Item {
    width: 12 * compass.k; height: 9 * compass.k
    x: compass.width / 2 + Math.max(-limit, Math.min(limit, r)) * compass.ppd - width / 2
    y: compass.tapeTop - height + 2 * compass.k
-   property var key: [width, edge]
+   property string key: [width, edge].join()
    onKeyChanged: requestPaint()
    onPaint: {
     var ctx = getContext("2d")
@@ -1234,7 +1244,7 @@ Item {
      objectName: "osd-compass-icon"
      width: 12 * compass.k; height: 12 * compass.k
      x: -width / 2; y: 0
-     property var key: [mark.home, mark.landing, mark.edge, String(mark.tint), width]
+     property string key: [mark.home, mark.landing, mark.edge, String(mark.tint), width].join()
      onKeyChanged: requestPaint()
      onPaint: {
       var ctx = getContext("2d")

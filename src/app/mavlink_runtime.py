@@ -12,14 +12,18 @@ import job_faults
 
 from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
 import fc_failsafe  # noqa: E402
+from arm_block import RC_HELD_S, stands
 from armed_changes import ArmedChanges, SinceArmed  # noqa: E402
 from fc_switches import (  # noqa: E402
     ardupilot_rudder,
     ardupilot_switches,
+    ardupilot_arm_known,
     ardupilot_switches_known,
+    ardupilot_unnamed,
     is_switch_param,
 )
 from fc_advice import QUIET_ADVICE, QUIET_AFTER_S  # noqa: E402
+from flight_alerts import battery_cell_volts  # noqa: E402
 from ground_height import GroundHeight  # noqa: E402
 
 # This PC only (audit 2026-12-15, B11): the station's own bridge (fc_link) sends the drone's MAVLink to 127.0.0.1:14550;
@@ -126,7 +130,21 @@ RESTART_FIRST_MS = 2000
 RESTART_MAX_MS = 30000
 
 
+RC_REBOOT_MS = 2000  # the controller's clock is behind ours by more: no late packet, it started anew
 RC_STALE_S = 8.0  # as msp_runtime gives its channels
+
+
+# What both BATTERY_STATUS and SYS_STATUS tell of a battery: our field, theirs, the scale (-1 = it does not know).
+BATTERY_FIGURES = (("current", "current_battery", 100.0), ("batteryRemaining", "battery_remaining", 1.0))
+
+
+BATTERY_SLOW_S = 30.0  # a battery told seldom (a slow link) is silent after 2.5 of its own intervals, this at most
+
+
+def _cells_mv(msg):
+    """A battery's cells, or its whole voltage in the first place: the 11th to 14th are told apart (0 = not there)."""
+    cells = [*(getattr(msg, "voltages", None) or []), *(getattr(msg, "voltages_ext", None) or [])]
+    return [v for v in cells if 0 < v < 65535]
 
 
 class MavlinkWorker(QThread):
@@ -146,6 +164,14 @@ class MavlinkWorker(QThread):
         self._seen = {}
         self._field_seen = {}
         self._since_armed = SinceArmed()  # where the channels stood since the motors were off
+        self._rc_held = []  # the last real value of every channel: a switch keeps its place when they end
+        self._rc_boot = 0  # the controller's own clock (ms) of the last RC_CHANNELS
+        self._battery_says = {}  # BATTERY_FIGURES its message gives, and when last: SYS_STATUS's are not used then
+        self._battery_id = None  # the lowest battery number heard: the others' figures are not mixed into it
+        self._battery_heard = {}  # number -> (when last, seconds between its last two messages)
+        self._battery_volts = {}  # number -> (the last, the most it showed): whose cells it may have (battery_cell_volts)
+        self._battery_payload = False  # the main one is the payload's: only until another is heard
+        self._other_batteries = {}  # the others, for the alarm only: number (None: SYS_STATUS) -> (when, its values)
         self._rc_at = None  # when RC_CHANNELS last came: not in GROUP_FIELDS, the channels never go stale by themselves
         self._home = None
         self._position = None
@@ -163,12 +189,71 @@ class MavlinkWorker(QThread):
         self._vehicle_since = 0.0  # its first heartbeat: «only heartbeats since then» = it sends no data (fc_advice)
         self._switch_params = {}  # FLTMODE_CH / RCn_OPTION as they went by (fc_switches)
 
+    def _other_battery(self, msg) -> bool:
+        """A second battery's message (their mAh and percent would take turns in one field): the lowest number counts, 0 on
+        nearly every drone, and another one only where no lower is ever sent."""
+        number, now = int(getattr(msg, "id", 0) or 0), time.monotonic()
+        cells = [v / 1000.0 for v in _cells_mv(msg)]
+        self._keep_most_volts(number, sum(cells))
+        before = self._battery_heard.get(number)
+        self._battery_heard[number] = (now, now - before[0] if before else 0.0)
+        # MAV_BATTERY_FUNCTION_PAYLOAD: the drone lives without it. The avionics' one it does not.
+        payload, main = int(getattr(msg, "battery_function", 0) or 0) == 4, self._battery_id
+        if payload == self._battery_payload:
+            other = main is not None and number > main and not self._battery_silent(main)
+        else:
+            other = payload and main not in (None, number)
+        if other:
+            if not payload:
+                values = {
+                    "batteryVoltage": sum(cells) or None,
+                    "voltageMost": self._battery_volts[number][1] or None,
+                    "batteryRemaining": _num(getattr(msg, "battery_remaining", None), 1.0, -1),
+                }
+                if len(cells) > 1:
+                    values["cellCount"] = len(cells)
+                self._other_batteries[number] = (now, values)
+            return True
+        self._battery_id, self._battery_payload = number, payload
+        self._other_batteries.pop(number, None)
+        return False
+
+    def _keep_most_volts(self, number, volts):
+        """With the motors off a pause, or a fall no resting pack has, means that another battery may be in."""
+        last, most = self._battery_volts.get(number, (0.0, 0.0))
+        if self._data.get("armed") is not True and (volts < 0.9 * last or self._battery_silent(number)):
+            most = 0.0
+        self._battery_volts[number] = (volts, max(most, volts))
+
+    def _battery_silent(self, number, since=None) -> bool:
+        at, every = self._battery_heard.get(number, (-1e9, 0.0))
+        quiet = time.monotonic() - (at if since is None else since)
+        return quiet >= max(STALE_AFTER["battery"], min(2.5 * every, BATTERY_SLOW_S))
+
+    def _battery_told(self, field) -> bool:
+        """BATTERY_STATUS gives this figure and has not fallen silent."""
+        return not self._battery_silent(self._battery_id, self._battery_says.get(field, -1e9))
+
+    def _sys_voltage_of_another(self) -> bool:
+        """SYS_STATUS may tell another battery's voltage (PX4: the emptiest's), which would take turns with the main one's.
+        ArduPilot's is the main one's; with one battery the newer word of the two counts, or a fall would be late."""
+        if self._data.get("autopilotType") == "ARDUPILOTMEGA" or not self._battery_told("batteryVoltage"):
+            return False
+        return any(number != self._battery_id and not self._battery_silent(number) for number in self._battery_heard)
+
     def forget_controller(self):
         """Another drone's data come from now on: who the last controller was and its settings go."""
         self._vehicle = None
         self._vehicle_since = 0.0
         self._switch_params = {}
         self._rc_at = None
+        self._rc_held, self._rc_boot = [], 0
+        self._battery_id = None
+        self._battery_says = {}
+        self._battery_heard = {}
+        self._battery_volts = {}
+        self._battery_payload = False
+        self._other_batteries = {}
         self._since_armed = SinceArmed()
         self._field_seen.pop("armed", None)  # the last drone's «disarmed» says nothing of this one
         for field in (
@@ -179,6 +264,7 @@ class MavlinkWorker(QThread):
             "rudderArm",
             "fcYawChannel",
             "rcChannels",
+            "rcReceived",
             *BATTERY_PARAMS.values(),
         ):
             self._data.pop(field, None)
@@ -248,13 +334,23 @@ class MavlinkWorker(QThread):
         out["fcFailsafe"] = fc_failsafe.mavlink_failsafe(self._data.get("autopilotType"), self._switch_params)
         connected = self._last_heartbeat > 0 and now - self._last_heartbeat < HEARTBEAT_TIMEOUT
         out["armedAt"] = self._field_seen.get("armed")
+        out["armedSaid"] = self._data.get("armed") if out["armedAt"] is not None else None
         out["rcChannelsAt"] = self._rc_at
+        fresh = [dict(b) for number, (at, b) in self._other_batteries.items() if not self._battery_silent(number, at)]
+        for battery in fresh:
+            battery["cellVoltage"] = battery_cell_volts(battery, out.get("cellCount"))
+        out["otherBatteries"] = fresh or None
+        # ArduPilot only ever counts its percent from the mAh; PX4 always mixes the voltage in, corrected by the current.
+        # The others do not say (flight_time_left looks for itself).
+        out["percentCounted"] = {"ARDUPILOTMEGA": True, "PX4": False}.get(self._data.get("autopilotType"))
         if self._rc_at is not None and now - self._rc_at > RC_STALE_S:
             out["rcChannels"] = None  # the link died: where the drone's switches were then says nothing now
+        out["rcHeld"] = list(self._rc_held) or None
         out["rcSinceArmed"] = self._since_armed.get(now)
         if self._data.get("autopilotType") == "ARDUPILOTMEGA":
             # Each channel says its own function: all read = every ARM switch is in the list, also when there is none.
-            out["fcArmNamed"] = out.get("fcSwitchesKnown") is True
+            out["fcArmNamed"] = ardupilot_arm_known(self._switch_params)
+            out["fcUnnamed"] = ardupilot_unnamed(self._switch_params)
         out["connected"] = connected
         out["heartbeat"] = connected
         out["ages"] = ages
@@ -378,11 +474,20 @@ class MavlinkWorker(QThread):
             if field and value is not None and math.isfinite(value) and value > 0:
                 self._emit(**{field: value})
         elif kind == "SYS_STATUS":
+            left = _num(getattr(msg, "battery_remaining", None), 1.0, -1)
+            self._other_batteries[None] = (time.monotonic(), {"batteryRemaining": left})
             self._emit(
                 "battery",
-                batteryVoltage=_num(msg.voltage_battery, 1000.0, 65535),
-                current=_num(msg.current_battery, 100.0, -1),
-                batteryRemaining=_num(msg.battery_remaining, 1.0, -1),
+                **(
+                    {}
+                    if self._sys_voltage_of_another()
+                    else {"batteryVoltage": _num(msg.voltage_battery, 1000.0, 65535)}
+                ),
+                **{
+                    # While BATTERY_STATUS tells it, its figure stays: here it may be another battery's (PX4: the emptiest).
+                    field: self._data.get(field) if self._battery_told(field) else _num(getattr(msg, name), scale, -1)
+                    for field, name, scale in BATTERY_FIGURES
+                },
                 controllerLoad=_num(getattr(msg, "load", None), 10.0, 65535),
                 communicationErrors=int(getattr(msg, "errors_comm", 0)),
                 # MAV_SYS_STATUS_SENSOR_GPS (0x20) among the sensors the controller has.
@@ -396,15 +501,16 @@ class MavlinkWorker(QThread):
                     & 0x10000
                 ),
             )
+        elif kind == "BATTERY_STATUS" and self._other_battery(msg):
+            self.telemetry.emit(self._snapshot())
         elif kind == "BATTERY_STATUS":
-            cells = getattr(msg, "voltages", None) or []
-            valid = [v for v in cells if 0 < v < 65535]
-            values = {
-                "current": _num(getattr(msg, "current_battery", None), 100.0, -1),
-                "batteryRemaining": _num(getattr(msg, "battery_remaining", None), 1.0, -1),
-            }
+            valid = _cells_mv(msg)
+            values = {f: _num(getattr(msg, name, None), scale, -1) for f, name, scale in BATTERY_FIGURES}
+            values = {f: v for f, v in values.items() if v is not None or self._battery_told(f)}
+            self._battery_says.update({f: time.monotonic() for f, v in values.items() if v is not None})
             if valid:
                 values["batteryVoltage"] = sum(valid) / 1000.0
+                self._battery_says["batteryVoltage"] = time.monotonic()
             # Per-cell voltages only when the controller gives each cell (one value is the pack total).
             if len(valid) > 1:
                 values["cellCount"] = len(valid)
@@ -480,16 +586,34 @@ class MavlinkWorker(QThread):
         elif kind == "RC_CHANNELS":
             rssi = int(msg.rssi) if getattr(msg, "rssi", 255) != 255 else None
             other = rssi is None and self._data.get("rssiSource") == "RADIO_STATUS"  # the telemetry radio's one stays
-            self._rc_at = time.monotonic()
+            before, self._rc_at = self._rc_at, time.monotonic()
             # What the autopilot takes as its channels (an override included): the station checks control over IP.
-            channels = [
-                int(getattr(msg, f"chan{i}_raw", 0)) for i in range(1, min(int(getattr(msg, "chancount", 0)), 18) + 1)
-            ]
-            self._since_armed.note_channels(channels, self._rc_at)
+            count = min(int(getattr(msg, "chancount", 0)), 18)
+            channels = [int(getattr(msg, f"chan{i}_raw", 0)) for i in range(1, 19)]
+            received = count if self._data.get("autopilotType") == "ARDUPILOTMEGA" else None
+            if received is not None:
+                # ArduPilot counts only what its receiver gives (RC_Channels::get_valid_channel_count), and always sends the
+                # values of its 16 channels, the ones that came over IP too (get_radio_in). 0 = nothing comes there. All are
+                # kept: with a receiver of 8 a switch on channel 12 still counts at a handover (reviews of PR 1085).
+                channels = [v if v < 65535 else 0 for v in channels]
+                count = 16 if received or any(channels) else 0
+            if received == 0:
+                rssi = None  # no receiver's: RSSI_TYPE may read it from a channel, this station's own one
+                other = self._data.get("rssiSource") == "RADIO_STATUS"
+            channels = channels[:count]
+            boot = int(getattr(msg, "time_boot_ms", 0))
+            passed = self._rc_at - before if before is not None else 0.0
+            if passed > RC_HELD_S or boot + RC_REBOOT_MS < self._rc_boot + passed * 1000:
+                self._rc_held = []  # what was in between nobody saw, or it started anew, its switches too
+            self._rc_boot = boot
+            held = stands(channels, self._rc_held, max(len(channels), len(self._rc_held)))
+            self._rc_held = [int(v) for v in held]
+            self._since_armed.note_channels(self._rc_held if channels or received == 0 else [], self._rc_at)
             self._emit(
                 "radio",
                 **({} if other else {"rssi": rssi, "rssiSource": "RC_CHANNELS"}),
                 rcChannels=channels,
+                rcReceived=received,
             )
         elif kind == "HOME_POSITION":
             lat, lon = msg.latitude / 1e7, msg.longitude / 1e7

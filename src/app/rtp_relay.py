@@ -162,6 +162,52 @@ SEQ_JUMP = video_fec.JUMP  # packets: ≈6 s of 4 Mbit/s video at once is no los
 CLOCK_RATE_FROM_S = 0.5
 CLOCK_RATE_SPAN_S = 5.0
 CLOCK_RATE_SNAP = 0.1
+CLOCK_RATE_FINE_S = 2.0  # measured over this long, the rate is exact enough for the smoother's schedule
+
+
+# The hole of an outage is not loss (Starlink flights of 2026-12-29: a handover cuts the video for 0.5–9 s, then the link is
+# as good as before). Counted as loss it read 60–90 % in the second the video came back, and «Авто» on the camera gave up
+# its quick way back for it. Not shorter: one lost frame at 10 a second is 0.2 s of silence already.
+OUTAGE_GAP_S = 0.5
+# Only after packets came this long without such a hole: when the video begins, and after another hole. A link that breaks
+# every few seconds is a bad link: only its first hole is told apart, the rest is loss, so neither the pilot nor «Авто»
+# reads 0 % there (review 2026-12-31: 1.1 s on, 0.6 s off = 34 % lost and 0 % said).
+OUTAGE_AFTER_S = 1.0
+OUTAGE_APART_S = 5.0
+# The edges of an outage are not clean: a few packets queued before it, or overtaken, may come first when the link returns
+# (what is missing within this time of the return is still the outage's), and one may stray through in the middle (packets
+# for no longer than this end no outage). Only so many strays an outage, and only this long after it began: a link that has
+# collapsed into short bursts loses packets, and «Авто» must hear of it at once (second review: 0 % for its first 10 s).
+OUTAGE_EDGE_S = 0.1
+OUTAGE_STRAYS = 2
+OUTAGE_STRAY_S = 10.0
+
+
+class Outages:
+    """Tells the hole of an outage from the holes of a lossy link, packet by packet (both cameras' counters)."""
+
+    def __init__(self):
+        self._last = self._from = None  # the newest packet; the first one since the last silence
+        self._needed = OUTAGE_AFTER_S  # packets must have come this long for a silence to be an outage
+        self._began = None  # the last packet before the outage that this packet ends, or has just ended
+        self._strays = 0  # bursts that came through in that outage
+
+    def back_from(self, arrival: float) -> bool:
+        """Packets missing right before this one were cut off by an outage, not lost."""
+        last, self._last = self._last, arrival
+        if last is None:
+            self._from = arrival
+            return False
+        if arrival - last >= OUTAGE_GAP_S:
+            came = last - self._from
+            if came >= self._needed:
+                self._began, self._strays = last, 0
+            elif self._began is not None:
+                self._strays += 1
+                if came >= OUTAGE_EDGE_S or self._strays > OUTAGE_STRAYS or arrival - self._began > OUTAGE_STRAY_S:
+                    self._began = None
+            self._from, self._needed = arrival, OUTAGE_APART_S
+        return self._began is not None and arrival - self._from < OUTAGE_EDGE_S
 
 
 class RtpStats:
@@ -172,9 +218,12 @@ class RtpStats:
         self._keyframes: list[float] = []
         self._ssrc = None
         self._max_seq = None
+        self._newest_at = None  # when it came
+        self._far_back = None  # the packet before this one, when it came from far behind (_began_far_back)
         self._jitter = 0.0
         self._transit = None
         self._last_at = None
+        self._outages = Outages()
         # Frame sizes (payload bytes by RTP timestamp): a key frame much smaller than the ordinary ones is the
         # encoder starving it (Waybeam's qpDelta -12): the picture blurs once per key frame.
         self._frame_ts = None
@@ -187,6 +236,7 @@ class RtpStats:
         self._restarted = False
         self._rebase = False
         self._scale = 1.0  # real 90 kHz ticks per camera tick (CLOCK_RATE_*)
+        self.clock_rate = 1.0  # the same, kept exact for the smoother
         self._rate_ref = None  # (arrival, timestamp) of the frame the rate is measured from
         self._rate_ts = None
 
@@ -208,6 +258,9 @@ class RtpStats:
             if abs(rate - self._scale) > CLOCK_RATE_SNAP * self._scale:
                 # Another clock (or the first measure): what was counted with the old one is no unevenness.
                 self._scale, self._jitter, self._transit = rate, 0.0, None
+                self.clock_rate = rate
+            elif span >= CLOCK_RATE_FINE_S:
+                self.clock_rate = rate
         if span >= CLOCK_RATE_SPAN_S or not 0 < ticks < CLOCK_HZ * 60:
             self._rate_ref = (arrival, ts)
 
@@ -222,7 +275,26 @@ class RtpStats:
         self._packets = 0
         self._bytes = 0
         self._expected = 0
+        self._cut = 0  # packets missing in the hole of an outage: told apart, not loss
         self._restarted = False
+
+    def _began_far_back(self, seq, arrival) -> int:
+        """Numbers far behind the newest one that go on from there, and nothing newer for OUTAGE_GAP_S: the stream itself is
+        there now. So it is when more than half of the 16-bit round went by unheard (the drone handed to another station
+        for two minutes and given back: 2 % of loss read 0 % for minutes, review 2027-01-01) or the camera counts from its
+        start again. Old packets while newer ones come are only late, however many (review of PR 1081: 66 % of loss that
+        never was). One alone says nothing, the next has to follow it. The step between the two, 0 = no."""
+        before, self._far_back = self._far_back, None
+        behind = 0x8000 <= (seq - self._max_seq) & 0xFFFF <= 0x10000 - video_fec.JUMP_BACK
+        if not behind or arrival - self._newest_at < OUTAGE_GAP_S:
+            return 0
+        step = 0 if before is None else (seq - before) & 0xFFFF
+        if 0 < step < video_fec.JUMP_BACK:
+            return step
+        self._far_back = seq
+        if before is None:
+            self._expected += 1  # this packet; the next one adds the step from it
+        return 0
 
     def feed(self, data: bytes, arrival: float):
         header = parse_rtp(data)
@@ -230,6 +302,7 @@ class RtpStats:
             return
         seq, ts, ssrc, _ = header
         self._last_at = arrival
+        back = self._outages.back_from(arrival)
         key = starts_keyframe(data[12 + 4 * (data[0] & 0x0F) :], self._codec)
         if key:
             self._keyframes = (self._keyframes + [arrival])[-6:]
@@ -237,22 +310,26 @@ class RtpStats:
         self._packets += 1
         self._bytes += len(data)
         jump = self._max_seq is not None and SEQ_JUMP <= (seq - self._max_seq) & 0xFFFF < 0x8000
-        if ssrc != self._ssrc or self._rebase or jump:
+        anew = ssrc != self._ssrc or self._rebase or jump
+        begun = 0 if anew else self._began_far_back(seq, arrival)
+        if anew or begun:
             # A new stream (the encoder started again), a new path or a jump no real loss makes: not counted as loss.
             if self._ssrc is not None:
                 self._restarted = True
             self._rebase = False
             self._ssrc = ssrc
             self._keyframes = self._keyframes[-1:] if self._keyframes and self._keyframes[-1] == arrival else []
-            self._max_seq = seq
+            self._max_seq, self._newest_at = seq, arrival
             self._transit = None
             self._rate_ref = self._rate_ts = None
-            self._expected += 1
+            self._far_back = None
+            self._expected += begun or 1
             return
         delta = (seq - self._max_seq) & 0xFFFF
         if 0 < delta < 0x8000:  # newer packet; a late duplicate or reordering adds nothing
-            self._expected += delta
-            self._max_seq = seq
+            self._expected += 1 if back else delta
+            self._cut += delta - 1 if back else 0
+            self._max_seq, self._newest_at = seq, arrival
         self._follow_clock(ts, arrival)
         transit = arrival * CLOCK_HZ - ts * self._scale
         if self._transit is not None:
@@ -286,6 +363,7 @@ class RtpStats:
         result = {
             "packets": self._packets,
             "lossPct": round(100.0 * lost / self._expected, 1) if self._expected else 0.0,
+            "cutPackets": self._cut,
             "jitterMs": round(self._jitter * 1000 / CLOCK_HZ, 1),
             # Per second of the window really counted: a late reader (the screen busy for a few seconds) must not
             # show several seconds' bytes as one (2.0.62 on our firmware: «26,1 Мбіт/с» at 4 Mbit/s).
@@ -661,9 +739,21 @@ class Smoother:
         self.max_ms = max_ms
         self.delay_ms = 0.0
         self._base = None  # (arrival, rtp timestamp, source id)
+        self._rate = 1.0  # real 90 kHz ticks per camera tick (RtpStats.clock_rate)
+        self._last = None  # (ideal, rtp timestamp) of the newest packet
+        self._least_late = None  # of the packets since the last set_rate
 
     def set_jitter(self, jitter_ms: float):
         self.delay_ms = max(0.0, min(self.max_ms, 2.0 * float(jitter_ms)))
+
+    def set_rate(self, rate: float):
+        """Every second. A camera whose clock runs slow (firmware before 99: half of real time at 30 frames of a 60-frame
+        sensor) was «late» at every frame: one was held, the next was not, and the picture came twice as uneven as the
+        link brought it. A measured rate is never quite exact: the schedule goes on from the newest packet and follows
+        the quickest one of the last second."""
+        if self._base is not None and self._last is not None and (rate != 1.0 or self._rate != 1.0):
+            self._base = (self._last[0] + (self._least_late or 0.0), self._last[1], self._base[2])
+        self._rate, self._least_late = rate, None
 
     def release_at(self, arrival: float, ts: int, ssrc: int) -> float:
         delay = self.delay_ms / 1000
@@ -671,7 +761,7 @@ class Smoother:
             self._base = (arrival, ts, ssrc)
         base_at, base_ts, _ = self._base
         offset = ((ts - base_ts + 0x80000000) & 0xFFFFFFFF) - 0x80000000
-        ideal = base_at + offset / CLOCK_HZ
+        ideal = base_at + offset * self._rate / CLOCK_HZ
         if arrival < ideal:
             # Earlier than the schedule: the first packet itself was late. The schedule follows the quickest
             # way through, else that first lateness stays as a hidden extra delay for the whole stream.
@@ -681,6 +771,9 @@ class Smoother:
             # The camera's clock and ours drifted apart, or a long gap: start again from here.
             self._base = (arrival, ts, ssrc)
             ideal = arrival
+        self._last = (ideal, ts)
+        late = arrival - ideal
+        self._least_late = late if self._least_late is None else min(self._least_late, late)
         return max(arrival, ideal + delay)
 
 
@@ -809,6 +902,8 @@ class RtpRelay:
         # Optional: the USB camera's own stream (H.265, RTP type 99 on the next port; camera_thermal). It answers in how
         # many seconds it wants to be called with None if nothing came till then (a packet kept for a late one).
         self.on_thermal = None
+        # Optional: every packet from the camera as it came, with its arrival and the main video's codec ("" = unknown; link_recorder, a test day's tool): never waits.
+        self.tape = None
         self._side = None  # the socket on the next port (the second stream)
         self._side_thread = None
         self.side_refused = 0  # packets on the next port not from the camera or not its stream
@@ -823,6 +918,7 @@ class RtpRelay:
         self._told = (0, 0)  # refused and failed packets already said by fec_window
         self.sent_ts = None  # FFmpeg's RTP time of the last frame handed to the player whole (frame_flush)
         self._codec = codec if codec in CODEC_NAMES else "h265"
+        self._tape_codec = codec if codec in CODEC_NAMES else ""  # for the recording: unknown stays unknown
         # Each frame to the player's decoder at its last packet, not one frame later (frame_flush, 2026-12-17).
         self.flush = frame_flush.FrameFlush(self._codec, "main")
         self.forward_payload = FORWARD_PAYLOAD[self._codec]  # the type the player's SDP must name
@@ -885,13 +981,23 @@ class RtpRelay:
         return True
 
     def _bind(self, port=None):
-        """IPv4 and IPv6 on one socket (our firmware's «IPv6» way pushes to the PC's IPv6), else IPv4 only."""
+        """IPv4 and IPv6 on one socket (our firmware's «IPv6» way pushes to the PC's IPv6), else IPv4 only.
+
+        The port is asked for alone first: Windows lets another program sit down on 0.0.0.0 or 127.0.0.1 beside a plain
+        «::» in flight, and that one then gets the video. Refused = somebody is there already: beside him, as before."""
+        alone = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        sock = self._bind_as(port, alone) if alone is not None else None
+        return sock or self._bind_as(port, None)
+
+    def _bind_as(self, port, alone):
         for family, address in ((socket.AF_INET6, "::"), (socket.AF_INET, "0.0.0.0")):
             try:
                 sock = socket.socket(family, socket.SOCK_DGRAM)
             except OSError:
                 continue
             try:
+                if alone is not None:
+                    sock.setsockopt(socket.SOL_SOCKET, alone, 1)
                 if family == socket.AF_INET6:
                     sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
@@ -966,6 +1072,8 @@ class RtpRelay:
                     if due is None or self._clock() < due:
                         continue
                     data = None  # refused packets never put off what is due
+                else:
+                    self._tape(data, self._clock())
             see, due = self.on_thermal, None
             if see is None:
                 continue
@@ -1039,6 +1147,8 @@ class RtpRelay:
                     continue
                 failed = 0
                 now = self._clock()
+                if data is not None:
+                    self._tape(data, now)
                 try:
                     last_at = self._take(data, now, fec, pacer, send, last_at)
                 except Exception:  # noqa: BLE001 - code audit 2.1.26 (C4): one bad packet never ends the video
@@ -1046,6 +1156,14 @@ class RtpRelay:
         finally:
             pacer.stop()
             out.close()
+
+    def _tape(self, data, now):
+        tape = self.tape
+        if tape is not None:
+            try:
+                tape(data, now, self._tape_codec)
+            except Exception:  # noqa: BLE001 - a recording never breaks the video
+                self.tape = None
 
     def _take(self, data, now, fec, pacer, send, last_at):
         """One received packet (None: the FEC's wait ran out): rebuilt, gated, passed on; the new last release time."""
@@ -1246,6 +1364,7 @@ class RtpRelay:
             result["refreshS"] = round(frames * step / CLOCK_HZ, 2) if frames and step else None
             # The hold follows the unevenness measured over the last second.
             self._smoother.set_jitter(result["jitterMs"])
+            self._smoother.set_rate(self._stats.clock_rate)
             result["smoothingMs"] = round(self._smoother.delay_ms)
             return result
 

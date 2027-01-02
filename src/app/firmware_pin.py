@@ -189,6 +189,17 @@ def own(platform) -> dict | None:
     return dict(pin) if pin else None
 
 
+# The same for a look that changes what is known already: an answer cut off on a weak link has no last line.
+RELEASE_END = "uh_release_end"
+RELEASE_WHOLE = f"{RELEASE_COMMAND} && echo && echo {RELEASE_END}"
+
+
+def whole_release(code, text) -> str:
+    """RELEASE_WHOLE's answer → /etc/os-release, "" when it did not come whole."""
+    lines = str(text or "").strip().splitlines()
+    return "\n".join(lines[:-1]).strip() if code == 0 and lines and lines[-1].strip() == RELEASE_END else ""
+
+
 def parse_release(text) -> dict:
     """/etc/os-release as {KEY: value} (quotes removed)."""
     out = {}

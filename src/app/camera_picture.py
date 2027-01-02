@@ -35,9 +35,9 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
-
+import encoder_access
 import json_store
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 PICTURE = "/api/v1/picture"
 FLICKER = "/api/v1/flicker"
@@ -254,6 +254,8 @@ class CameraPicture(QObject):
             return "Камера не на зв’язку: налаштування з’являться, коли вона відповість."
         if not self._agent.runs_ours_at(host):
             return "Прошивка камери ще не відповідає: налаштування з’являться, щойно вона запрацює."
+        if encoder_access.only_looks(self._agent):
+            return str(getattr(self._agent, "readOnlyWhy", "") or "") or "Камерою керує інша станція."
         if all((camera, p.split("?")[0]) in self._notfound for p in PATHS):
             return "Прошивка камери не має цих налаштувань: оновіть Uhiles."
         if camera in self._unanswered:
@@ -353,7 +355,7 @@ class CameraPicture(QObject):
             host = self._connections.control_host(camera)
         except Exception:  # noqa: BLE001 - no address yet
             return ""
-        return host if host and self._agent.runs_ours_at(host) else ""
+        return host if encoder_access.may_ask(self._agent, host) else ""
 
     def _store(self):
         if self._path is None:
@@ -535,5 +537,5 @@ class CameraPicture(QObject):
                 if not again and camera not in self._partial:
                     self._synced.add(camera)
             if again and not message:
-                QTimer.singleShot(0, lambda c=camera: self._kick(c))
+                QTimer.singleShot(0, self, lambda c=camera: self._kick(c))
         self.changed.emit()

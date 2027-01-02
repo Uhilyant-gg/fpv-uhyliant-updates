@@ -26,8 +26,11 @@ from PySide6.QtCore import Property, QObject, QSize, QUrl, Signal, Slot
 from PySide6.QtMultimedia import QVideoFrame, QVideoFrameFormat, QVideoSink
 from PySide6.QtQml import QmlElement
 
+import flight_recorder
 import frame_flush
+import frame_pacing
 import main_thread_gc
+import steady_sets
 import stream_sync
 from frame_pacing import FramePacer, Presenter
 from frame_tap import LatestFrame
@@ -243,6 +246,29 @@ def frame_to_qt(frame) -> QVideoFrame | None:
     return out
 
 
+COLOURS_AGAIN_S = 10.0  # the camera's white balance has settled by then
+
+
+def colours(frame) -> dict:
+    """What the decoder gave: its format, size and the mean Y, U, V of 32×32 points (grey = U and V near 128)."""
+    name, width, height = frame.format.name, frame.width, frame.height
+    out = {"format": name, "size": f"{width}x{height}"}
+    for key in ("colorspace", "color_range"):
+        out[key] = str(getattr(frame, key, ""))
+
+    def mean(index, wide, rows, step=1, first=0):
+        data, line = memoryview(frame.planes[index]), frame.planes[index].line_size
+        taken = [data[(rows * r // 32) * line + (wide * c // 32) * step + first] for r in range(32) for c in range(32)]
+        return round(sum(taken) / len(taken))
+
+    if name in QT_FORMATS:
+        half = (width // 2, height // 2)
+        out["y"] = mean(0, width, height)
+        out["u"] = mean(1, *half, 2, 0) if name == "nv12" else mean(1, *half)
+        out["v"] = mean(1, *half, 2, 1) if name == "nv12" else mean(2, *half)
+    return out
+
+
 @QmlElement
 @main_thread_gc.freed_on_screen  # its decoder may outlive its owner (a slow open)
 class LowLatencyPlayer(QObject):
@@ -270,6 +296,7 @@ class LowLatencyPlayer(QObject):
         self._lock = threading.Lock()
         self._pending = None  # (generation, QVideoFrame): only the newest waits for the screen
         self._opener = opener or self._open
+        self._colours_kind, self._colours_at = None, None  # _note_colours
         self._transport = ""
         # The last run that showed a picture ended by itself (the video stopped in flight): race next time.
         self._race_next = False
@@ -512,7 +539,7 @@ class LowLatencyPlayer(QObject):
             if relay is not None:
                 self._heals = False
                 self._heal_with(container)  # from the first packet: never stuck when no full frame comes
-            packets = iter(container.demux(stream))
+            packets = steady_sets.steady(container.demux(stream), stream)
             for packet in packets:
                 if generation != self._generation or (cancel is not None and cancel.is_set()):
                     raise _Cancelled()
@@ -658,6 +685,8 @@ class LowLatencyPlayer(QObject):
         if decoder != self._decoder:
             self._decoder = decoder
             self.decoderChanged.emit()
+        if self._primary:
+            self._note_colours(generation, frame)
         if self._get_tracked():  # the zone follows the ground in the big view (zone_tracker, its own thread)
             zone_tracker.offer(frame)
         qt_frame = frame_to_qt(frame)
@@ -678,12 +707,30 @@ class LowLatencyPlayer(QObject):
             due = self._pacer.due(media)
             if flush is not None:
                 due += stream_sync.SYNC.delay(flush.role, real, due)  # the other stream may need it to wait
-            if self._primary and due <= time.monotonic():
+            if self._primary and due <= frame_pacing.CLOCK():
                 PRIMARY_STATS.came_late()  # after its moment: shown at once (the network or decoding held it)
             presenter.push(due, (generation, qt_frame))
             return True
         self._present((generation, qt_frame))
         return True
+
+    def _note_colours(self, generation, frame):
+        """The flight's recording gets what the decoder gave at the start, at every change and once more when the white
+        balance has settled: a lilac and green picture (seen once, O25) then tells the camera or the decoder (wrong here
+        too) from the screen (right here)."""
+        try:
+            kind, now = (generation, frame.format.name, frame.width, frame.height), time.monotonic()
+            if kind != self._colours_kind:
+                self._colours_kind, self._colours_at = kind, now + COLOURS_AGAIN_S
+            elif self._colours_at is not None and now >= self._colours_at:
+                self._colours_at = None
+            else:
+                return
+            seen = colours(frame)
+            means = ", ".join(f"{k.upper()} {seen[k]}" for k in "yuv" if k in seen)
+            flight_recorder.event("video-colours", f"декодер дав {seen['format']} {seen['size']}: {means}", **seen)
+        except Exception:  # noqa: BLE001 - a note never breaks the video
+            pass
 
     @staticmethod
     def _join(relay, source):

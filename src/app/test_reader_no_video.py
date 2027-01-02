@@ -2,6 +2,7 @@
 on two PCs on 2026-12-31: a red bar «Відео немає 120 с», red «Обладнання», a photo from the pilot's camera every 10 s in
 place of «Лише перегляд», and «Відео зникло» in the black box."""
 
+import json
 import os
 import subprocess
 import sys
@@ -17,7 +18,7 @@ import test_flight_bar_top_line_qml as top
 from camera_agent import STATUS_MS
 from link_monitor import LOST_AFTER_S, PHOTO_EVERY_S, STARTUP_GRACE_S
 from link_panel import READER_SILENT_S
-from test_control_handover import pilot_and_reader
+from test_control_handover import pilot_and_reader, station
 from test_link_monitor import make
 from test_link_panel import Run
 
@@ -58,6 +59,9 @@ def test_the_pilot_is_judged_as_before():
     monitor.setActive(True)
     run(5, frames=True)
     run(LOST_AFTER_S + 2 * PHOTO_EVERY_S + 1)
+    until = time.monotonic() + 5  # the photo is taken by a thread of its own
+    while not asked["photo"] and time.monotonic() < until:
+        time.sleep(0.01)
     assert monitor.lost and not monitor.videoElsewhere and asked["photo"] >= 1 and asked["retry"] >= 1
 
 
@@ -79,7 +83,10 @@ def test_a_pilot_that_becomes_a_reader_is_calm_at_once_even_in_a_loss():
     monitor.setActive(True)
     run(5, frames=True)
     run(20)
-    assert monitor.lost
+    until = time.monotonic() + 5  # the photo of the loss is taken by a thread of its own
+    while not asked["photo"] and time.monotonic() < until:
+        time.sleep(0.01)
+    assert monitor.lost and asked["photo"] == 1
     before = dict(asked)
     mine["is"] = False
     monitor.pilotChanged()
@@ -401,6 +408,218 @@ def test_an_ordinary_flight_start_is_not_held():
     monitor, _sink, _clock = make()
     monitor.setActive(True)
     assert monitor.video_wait() == ""
+
+
+def test_the_side_readers_know_who_flies_before_the_agent_has_told(tmp_path):
+    """The dish, «Обладнання» and the logs cost the pilot's camera a login each: none from a station that looks."""
+    _world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
+    for agent in (a, b):
+        agent.group_flown = lambda device: "Пілот А"  # the group's list, as the other station would see it
+    assert b.flown_elsewhere("cam") and not a.flown_elsewhere("cam"), "who steers knows better than the list"
+    assert b.flown_elsewhere("another"), "a camera whose agent was not read yet: the list tells"
+    b.group_flown = lambda device: ""
+    assert not b.flown_elsewhere("another") and not b.flown_elsewhere("")
+
+    def broken(_device):
+        raise RuntimeError
+
+    b.group_flown = broken
+    assert not b.flown_elsewhere("another"), "not known: read as ever"
+
+
+def black_box_leaves(source, device, flown):
+    """The black box's question as the station is started with it, for a camera at an address with no camera open."""
+    import textwrap
+    from types import SimpleNamespace
+
+    start = source.index("    def flown_from_another_station(host):")
+    body = textwrap.dedent(source[start : source.index("    camera_black_box.leave_alone = ", start)])
+    names = {
+        "rt": SimpleNamespace(connections=SimpleNamespace(device_at=lambda _h: device)),
+        "d": SimpleNamespace(activeId=""),
+        "camera_agent": SimpleNamespace(flown_elsewhere=lambda _d: False, leave_alone=lambda _d: flown),
+    }
+    exec(body, names)  # noqa: S102 - this project's own source
+    return names["flown_from_another_station"]("192.0.2.9")
+
+
+def test_startup_wires_the_side_readers():
+    text = (HERE / "startup_cameras.py").read_text(encoding="utf-8")
+    assert "camera_agent.group_flown = group.flying_now" in text
+    assert "camera_agent.group_unsure = group.flyer_unknown" in text
+    assert "connections.listed_elsewhere = camera_agent.listed_elsewhere" in text
+    home = "connections.leave_alone = fc_link.leave_alone = camera_prepare.leave_alone = camera_agent.leave_alone"
+    assert home in text
+    assert "connections.flown_by_other = camera_prepare.flown_by_other = camera_agent.flown_by_other" in text
+    assert "connections.being_asked = camera_prepare.being_asked = camera_agent.being_asked" in text
+    assert "camera_agent.through_open_session = inspector.through_open" in text
+    assert "camera_agent.release_told = camera_prepare.release_told" in text
+    assert "camera_agent.flyer_told = camera_prepare.flyer_told" in text
+    assert "camera_prepare.flown_word = camera_agent.flown_word" in text
+    assert "camera_prepare.ask_who_flies = camera_agent.ask_who_flies" in text
+    assert "camera_reflash.flown_by_other = camera_agent.flown_by_other" in text
+    assert "camera_guard.flown_by_other = camera_agent.flown_by_other" in text
+    assert "camera_guard.restart_held = camera_agent.restart_held" in text
+    assert "camera_guard.answers_here = camera_agent.answers_here" in text
+    unsure = "camera_reflash.flown_unsure = camera_guard.flown_unsure = camera_prepare.flown_unsure = "
+    assert unsure + "camera_agent.flown_unsure" in text
+    assert "camera_reflash.note_flown = camera_guard.note_flown = camera_agent.note_flown" in text
+    assert "camera_guard.pilot_notes = camera_agent.pilot_notes" in text
+    assert "starlink_dish.flown_elsewhere = camera_features.flown_elsewhere = camera_agent.flown_elsewhere" in text
+    assert "starlink_dish.flyer_unknown = camera_features.flyer_unknown = camera_agent.flyer_unknown" in text
+    flight = (HERE / "startup_flight.py").read_text(encoding="utf-8")
+    assert "elsewhere=lambda: seat.leave_alone(device_id)" in flight
+    assert "free=free if seat.waits(device_id) else None" in flight
+    assert "return not d.activeId and known_free(device_id)" in flight, "no login of its own"
+    assert "camera_agent.answers_here(camera) or camera_agent._who.nobody_since(camera, moment)" in flight, "no group"
+    assert "rt.connections.device_at(host) or d.activeId" in flight, "a viewer's black box never logs in"
+    assert black_box_leaves(flight, device="", flown=False), "whose camera it is is not known: nor who flies it"
+    assert black_box_leaves(flight, device="c1", flown=True) and not black_box_leaves(flight, device="c1", flown=False)
+    assert "seat = camera_logs.Seat(camera_agent.flown_elsewhere)" in flight and "seat.note(device_id" in flight
+
+
+def test_the_home_screen_leaves_a_flown_camera_alone_and_waits_to_hear_who_flies(tmp_path):
+    """Bench 2.1.54-rc14: the start of a viewer's station alone took the pilot's second video down to 1-9 fps."""
+    _world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
+    assert not a.leave_alone("another") and not a.leave_alone(""), "in no group: as ever"
+    for agent in (a, b):
+        agent.group_unsure = lambda: True
+    assert a.leave_alone("another") and b.leave_alone("another") and b.pilot_notes("another")
+    assert not a.leave_alone("cam") and not b.leave_alone("cam"), "open in the flight screen: its own rules"
+    for agent in (a, b):
+        agent.group_unsure, agent.group_flown = lambda: False, lambda device: "Пілот А"
+        agent._devices.activeId = ""
+    assert a.leave_alone("another") and b.leave_alone("cam")
+    a._enabled = False
+    assert not a.leave_alone("cam"), "its agent answers to this station, whatever the list says"
+
+
+def test_the_last_used_camera_is_not_read_at_the_start_while_another_station_flies_it(tmp_path):
+    a, c = opened_fresh(tmp_path)
+    c._devices.activeId, c._home, flown, read = "", "cam", ["Пілот А"], []
+    c.group_flown = lambda device: flown[0]
+    c._read_session = lambda device, host: read.append(device)
+    c._ensure()
+    assert read == [] and not c._session
+    c._steering = True
+    c._ensure()
+    assert read == ["cam"], "left steering (a crash in flight): its own drone is looked for at once"
+    c._steering, flown[0] = False, ""
+    c._ensure()
+    assert read == ["cam", "cam"]
+
+
+def opened_fresh(tmp_path, ours=True):
+    world, (a, *_), _b = pilot_and_reader(tmp_path)
+    c, *_ = station(tmp_path, world, "ПК В", b"c" * 32, 0x33)
+    c._connections.oursFor = lambda device: ours
+    c._ensure_timer.start(10**6)
+    return a, c
+
+
+def test_a_station_outside_the_group_waits_for_the_first_word_about_who_flies(tmp_path):
+    """Opened first thing after the start, with no group's list: «not known yet» is not «nobody»."""
+    a, c = opened_fresh(tmp_path)
+    assert c.flyer_unknown("cam") and not c.flown_elsewhere("cam")
+    assert not a.flyer_unknown("cam") and not c.flyer_unknown("another") and not c.flyer_unknown("")
+    c._ensure()
+    assert not c.flyer_unknown("cam") and c.flown_elsewhere("cam")
+
+
+@pytest.mark.parametrize("kept", ["boot", "parked"])
+def test_a_key_that_is_only_tried_does_not_make_this_station_the_pilot(tmp_path, kept):
+    """The one who looks prepared or flew this camera before: its old key is tried first, nothing answers it."""
+    _a, c = opened_fresh(tmp_path)
+    if kept == "boot":
+        c._boot_record = lambda device: {"key": "33" * 16, "made": 1.0, "fc": None}
+    else:
+        record = {"device": "cam", "key": "33" * 16, "parked": True, "control": "0", "epoch": 1.0}
+        c._vault.put(ca.VAULT_KEY, json.dumps(record).encode())
+    c._ensure()
+    assert c._session and not c._reader and c._adopting_until, "the key is being tried"
+    assert c.flyer_unknown("cam") and c.pilot_notes("cam")
+    c.group_flown = lambda device: "Пілот А"
+    assert c.flown_elsewhere("cam")
+    c._adopt_failed()
+    c._ensure()
+    assert c._reader and c.flown_elsewhere("cam") and c.pilot_notes("cam")
+
+
+def test_only_a_pilot_who_is_heard_leaves_the_notes_for_all(tmp_path, monkeypatch):
+    """Nobody's notes = a camera last known disarmed restarts itself: the one who looks writes them when in doubt."""
+    _world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
+    assert b.pilot_notes("cam") and not a.pilot_notes("cam")
+    status = b._status
+    monkeypatch.setattr(b, "_pilot_silence", lambda: ca.TAKEOVER_S + 1)
+    assert not b.pilot_notes("cam"), "the pilot's station is gone, maybe with the drone in the air"
+    monkeypatch.undo()
+    assert b.pilot_notes("cam")
+    b._status_at -= 10
+    assert b._status is status and b.pilot_notes("cam"), "a gap in this station's own link brings no login"
+    b.group_flown = lambda device: "Пілот А"
+    b._status_at -= ca.TAKEOVER_S
+    assert not b.pilot_notes("cam"), "the agent is silent for long; the list alone is not enough in flight"
+    b._devices.activeId = ""
+    assert not b.pilot_notes("cam"), "nor on the home screen, for the camera still read"
+    assert b.pilot_notes("another") and not b.pilot_notes(""), "the home screen: nothing is flown from here"
+
+
+def test_after_a_gap_that_ended_the_reading_this_station_notes_again(tmp_path):
+    _world, _a, (b, *_) = pilot_and_reader(tmp_path)
+    b._who_asked = ("cam", time.monotonic() - ca.WHO_WAIT_S)  # opened long ago
+    b._status_at = b._started_at = time.monotonic() - ca.SILENT_S - 0.1
+    b._shell_for = None  # the camera does not answer now
+    b._ensure()
+    assert not b._reader and not b.pilot_notes("cam"), "nobody was heard for 20 s: the camera must not go without notes"
+
+
+def test_the_wait_for_who_flies_ends(tmp_path, monkeypatch):
+    _a, c = opened_fresh(tmp_path)
+    now = [1000.0]
+    monkeypatch.setattr(ca.time, "monotonic", lambda: now[0])
+    assert c.flyer_unknown("cam")
+    now[0] += ca.WHO_WAIT_S + 0.1
+    assert not c.flyer_unknown("cam"), "a camera that tells nothing is read as ever"
+    c._devices.activeId = ""
+    c._active_changed()
+    c._devices.activeId = "cam"
+    c._active_changed()
+    assert c.flyer_unknown("cam"), "opened again: somebody may have taken it since"
+
+
+def test_a_camera_without_our_firmware_is_not_waited_for(tmp_path):
+    _a, c = opened_fresh(tmp_path, ours=False)
+    assert not c.flyer_unknown("cam")
+
+
+def test_the_pilot_who_leaves_while_another_looks_reads_the_logs_of_its_flight(tmp_path):
+    import camera_logs
+
+    world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
+    now = [0.0]
+    seats = {x: camera_logs.Seat(x.flown_elsewhere, clock=lambda: now[0]) for x in (a, b)}
+    for agent, seat in seats.items():
+        seat.note("cam", False)
+    assert seats[b].leave_alone("cam") and not seats[a].leave_alone("cam")
+    a._home, a._devices.activeId = "cam", ""
+    a._active_changed()
+    for _ in range(6):
+        world.now += 1
+        for agent in (a, b):
+            if agent is b and agent._reader:
+                agent._open_at = -1e9
+            agent._ask_status()
+            agent._read_answers()
+    assert a.flown_elsewhere("cam"), "the drone went to the one who looks"
+    assert not seats[a].leave_alone("cam"), "its own flight, on the ground"
+    now[0] = camera_logs.OWN_FLIGHT_S + 1
+    assert seats[a].leave_alone("cam"), "the other one may have taken off"
+    for armed in (True, None):
+        now[0] = 0.0
+        flown = camera_logs.Seat(lambda device: now[0] > 0, clock=lambda: now[0])
+        flown.note("cam", armed)
+        now[0] = 1.0
+        assert flown.leave_alone("cam"), "maybe in the air: the video of who flies comes first"
 
 
 def test_startup_wires_the_monitor_to_the_pilot():

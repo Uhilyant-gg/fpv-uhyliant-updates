@@ -495,6 +495,7 @@ Rectangle {
       PlainText { objectName: "flightBarStreamKbps" + modelData.number; text: modelData.kbps > 0 && !row.lostNow ? root.rate(modelData.kbps) : "— Мбіт/с"; color: row.lostNow ? root.sub : (row.kbpsOff || row.kbpsLost || row.secondLagging ? theme.warn : root.fg); font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 }
        HoverHint {
         delay: 400
+        visible: !presetMenu.visible
         text: (modelData.kbps > 0 ? "До станції доходить " + root.rate(modelData.kbps) : (root.videoElsewhere ? "Відео йде станції, що керує" : "Відео зараз не доходить"))
             + (row.sentKbps > 0 ? "; камера шле " + root.rate(row.sentKbps) + (row.kbpsLost ? " — втрачається " + Math.round(100 - 100 * modelData.kbps / row.sentKbps) + "%, дивіться «Зв’язок»." : " — втрат немає.")
             : (row.camera && modelData.channel === 0 ? "; скільки шле камера, станція ще не прочитала (стара прошивка або камера не відповідає)." : "."))
@@ -505,13 +506,14 @@ Rectangle {
        objectName: "flightBarTcp" + modelData.number
        visible: modelData.transport === "tcp"
        text: "TCP"; color: theme.warn; font.pixelSize: root.rowFont; font.bold: true; font.family: theme.mono
-       HoverHint { delay: 400; text: "UDP не проходить, тому відео йде запасним способом, по TCP: затримка більша, при втратах картинка може зависати. Що робити — у «Зв’язок»." }
+       HoverHint { delay: 400; visible: !presetMenu.visible; text: "UDP не проходить, тому відео йде запасним способом, по TCP: затримка більша, при втратах картинка може зависати. Що робити — у «Зв’язок»." }
       }
       Item { Layout.fillWidth: true }  // the row's words stay together at the left of its fixed place
      }
      onClicked: { if (root.readOnlyWhy !== "") return; presetMenu.channel = row.camera ? modelData.channel : -1; presetMenu.streamName = modelData.name; presetMenu.popup(row, 0, row.height) }
      // Under the Mbit/s's own hint (owner, 2.0.45 tests: a hint on top took the mouse from them).
      HoverHint { z: -1; delay: 800; objectName: "flightBarStreamHint" + modelData.number
+      visible: !presetMenu.visible  // never over the list it opens
       text: "Кам " + modelData.number + (row.camera ? ": пресет «" + (row.presetName || "Як у камері") + "»" + (row.presetOff !== "" ? " — " + row.presetOff : "")
         + (row.now.size ? " · розмір " + row.now.size.replace("x", "×") : "")
         + (row.codec ? " · кодек " + row.codec : "")
@@ -791,7 +793,7 @@ Rectangle {
     glyph: "satellite"
     caption: "Starlink"
     value: safety.blocked === true ? (safety["short"] || safety.text)
-      : (known && starlinkDish.available ? (starlinkDish.status.stateShort || starlinkDish.status.stateText || "стан невідомий") : "антена не відповідає")
+      : (known && starlinkDish.available ? (starlinkDish.status.stateShort || starlinkDish.status.stateText || "стан невідомий") : (known && starlinkDish.elsewhere === true ? "дані в того, хто керує" : "антена не відповідає"))
         + (known && starlinkDish.available && safety.blocked !== true && (starlinkDish.quality || {}).pct !== undefined ? " · " + starlinkDish.quality.pct + "%" : "")
     level: safety.blocked === true ? (safety.reason === "faulted" && root.linkRed ? "attention" : root.dishBanLevel(safety.reason))
       : (known && starlinkDish.available ? (starlinkDish.status.stateText === "на зв’язку" ? "ready" : "attention") : "unknown")

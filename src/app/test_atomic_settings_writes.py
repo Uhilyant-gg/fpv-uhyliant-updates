@@ -51,3 +51,16 @@ def test_map_marks_survive_a_cut_write(tmp_path, monkeypatch):
     marks.addAt(50.46, 30.53)
     assert path.read_text(encoding="utf-8") == before
     assert len(map_marks.MapMarksRuntime(path).marks) == 1
+
+
+def test_a_text_that_cannot_be_encoded_leaves_no_waiting_file(tmp_path):
+    """Second review of PR 1094: UnicodeEncodeError is no OSError."""
+    import pytest
+
+    import json_store
+
+    path = tmp_path / "a.json"
+    json_store.write_text_atomic(path, "old")
+    with pytest.raises(UnicodeEncodeError):
+        json_store.write_text_atomic(path, "\ud800")
+    assert [p.name for p in tmp_path.iterdir()] == ["a.json"] and path.read_text(encoding="utf-8") == "old"

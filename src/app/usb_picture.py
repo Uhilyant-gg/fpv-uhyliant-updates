@@ -25,9 +25,9 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
-
+import encoder_access
 import json_store
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 PATH = "/api/v1/usbctl"
 MAX_PATH = 64  # the agent's encoder bridge passes paths up to this (camera_agent.ENCODER_PATH_MAX)
@@ -355,7 +355,7 @@ class UsbPicture(QObject):
             host = self._connections.control_host(camera)
         except Exception:  # noqa: BLE001 - no address yet
             return ""
-        return host if host and self._agent.runs_ours_at(host) else ""
+        return host if encoder_access.may_ask(self._agent, host) else ""
 
     def _gone(self, camera) -> bool:
         seen = self._notfound.get(camera)
@@ -448,7 +448,7 @@ class UsbPicture(QObject):
             self._busy.discard(camera)
             if camera in self._again:
                 self._again.discard(camera)
-                QTimer.singleShot(0, lambda c=camera: self._kick(c))
+                QTimer.singleShot(0, self, lambda c=camera: self._kick(c))
                 self.changed.emit()
                 return
             with self._lock:

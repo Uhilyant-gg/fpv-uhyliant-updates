@@ -11,21 +11,32 @@ reads for the screen). Memory may come back minutes later, with the drone armed,
 ``start(thread, refused)`` is for a job decided by the state of now (an agent's start, a search on the camera's ports,
 a note on the camera): refused, it is never run. ``refused()`` is called by the screen's thread in RETRY_MS and tells
 the job's usual failure, so the station decides anew. Work the flight can do without (the recorder) guards itself.
+
+``Thread.start()`` returns only after the new thread ran its first lines, and a busy new thread then keeps Python's lock
+for 5 ms or longer: «Почати політ» starts 12 threads, 30–130 ms of the screen's thread went there. ``lets_go`` makes a
+thread started by the screen's thread give the lock back first.
 """
 
 from __future__ import annotations
 
 import threading
+import time
 
 import job_faults
 
 RETRY_MS = 500
+LET_GO_S = 0.001
+TURN_S = 0.02  # a thread waits at most this long for the one started before it (that one may never have started)
+# Threads that steer: what sends the sticks, the camera agent's and the flight controller's sessions, the radio's reader.
+CONTROLS = frozenset({"control", "camera-agent", "fc-agent", "fc-link", "radio"})
 NO_THREAD = (RuntimeError, MemoryError)  # what Thread.start() raises when there is no memory for a new thread
 
 _pending: set = set()  # threads Windows refused, waiting for their next try
 
 
 _again = None
+_before = threading.Event()  # the thread the screen's thread started last has begun its work
+_before.set()
 
 
 def _later(call) -> bool:
@@ -59,7 +70,31 @@ def _again_if_wanted(thread) -> None:
         _try(thread)
 
 
+def lets_go(thread: threading.Thread) -> threading.Thread:
+    """Before its start: started by the screen's thread, it gives Python's lock back for LET_GO_S, then works.
+    They begin in the order they were started: Windows wakes two sleepers as it likes. CONTROLS are outside that order:
+    they wait for no other thread and none waits for them."""
+    global _before
+    if threading.current_thread() is threading.main_thread() and "run" not in vars(thread):
+        run = thread.run
+        before, begun = None, threading.Event()
+        if thread.name not in CONTROLS:
+            before, _before = _before, begun
+
+        def soon():
+            del thread.run  # its own again
+            time.sleep(LET_GO_S)
+            if before is not None:
+                before.wait(TURN_S)
+            begun.set()
+            run()
+
+        thread.run = soon
+    return thread
+
+
 def _try(thread, refused=None) -> None:
+    lets_go(thread)
     try:
         thread.start()
     except NO_THREAD as error:

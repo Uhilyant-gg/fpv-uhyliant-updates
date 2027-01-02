@@ -35,6 +35,7 @@ LAYOUT_COMMAND = (
     "cat /proc/mtd; for d in /sys/class/mtd/mtd[0-9]*; do [ -r $d/offset ] && "
     'echo "offset ${d##*/} $(cat $d/offset)"; done; grep mtd /proc/mounts; true'
 )
+MD5_COMMAND = "echo | md5sum"  # 127 = the camera has no such program
 SNAPSHOT = "/tmp/uh-flash-copy"  # each station's own (camera_copies.mine)
 ROOM_COMMAND = "df -k /tmp | tail -n 1; grep MemAvailable /proc/meminfo"
 KEEP_FREE = 12 * 1024 * 1024  # of the camera's memory, left to the running camera
@@ -49,8 +50,10 @@ TEXT = {
     "short": "розділ {name} прочитався не повністю",
     "mismatch": "розділ {name} на ПК не збігається з камерою (MD5)",
     "no-md5": "камера не порахувала MD5 розділу {name}",
-    "room": "на диску ПК бракує місця, потрібно {mb} МБ",
-    "disk": "не вдалося записати копію на диск ПК: {why}",
+    "no-md5sum": "на камері немає програми md5sum, звірити копію нічим: прошийте камеру через адаптер",
+    "room": "на диску ПК бракує місця, потрібно {mb} МБ{older}: звільніть місце й повторіть",
+    "older": ", а старіші копії займають {mb} МБ у теці «{folder}»",
+    "disk": "не вдалося записати копію на диск ПК ({why}): перевірте, чи доступна тека «" + FOLDER + "»",
     "read-error": "камера перестала віддавати флешку: {why}",
 }
 
@@ -220,6 +223,22 @@ def _free(folder: Path) -> int:
     return MAX_FLASH * 4
 
 
+def _no_room(root: Path, needs: int) -> BackupError:
+    """No copy is ever deleted by the station: the person is told what the older ones take and where they are (without
+    the name in the Windows account's folder: the text goes to the journal too)."""
+    taken = 0
+    try:
+        for file in root.rglob("*"):
+            taken += file.stat().st_size if file.is_file() else 0
+    except OSError:
+        pass
+    mb = taken // (1024 * 1024)
+    home = Path.home()
+    folder = root.relative_to(home) if root.is_relative_to(home) else root
+    older = TEXT["older"].format(mb=mb, folder=folder) if mb else ""
+    return BackupError(TEXT["room"].format(mb=needs // (1024 * 1024), older=older))
+
+
 def read_flash(
     session, root: Path, camera: str, progress=lambda done, total: None, clock=time.time, snapshot=SNAPSHOT
 ) -> dict:
@@ -246,7 +265,9 @@ def read_flash(
         raise BackupError(TEXT["too-big"].format(mb=total // (1024 * 1024)))
     needs = 2 * total + 1024 * 1024  # each partition, and all of them once more in one file
     if _free(Path(root)) < needs:
-        raise BackupError(TEXT["room"].format(mb=needs // (1024 * 1024)))
+        raise _no_room(Path(root), needs)
+    if session.run(MD5_COMMAND)[0] == 127:
+        raise BackupError(TEXT["no-md5sum"])
     live = live_parts(out, listed, offsets(out))
     stamp = time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(clock()))
     final = Path(root) / f"{_safe(camera)} {stamp}"
@@ -287,7 +308,7 @@ def read_flash(
     except OSError as error:
         shutil.rmtree(work, ignore_errors=True)
         if error.errno == errno.ENOSPC:
-            raise BackupError(TEXT["room"].format(mb=needs // (1024 * 1024))) from None
+            raise _no_room(Path(root), needs) from None
         raise BackupError(TEXT["disk"].format(why=error.strerror or type(error).__name__)) from None
     return {"folder": str(final), "size": total, "md5": whole.hexdigest(), "parts": len(parts)}
 

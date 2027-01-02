@@ -42,7 +42,10 @@ from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
 import camera_copies
 import camera_refind
+import camera_reflash
+import camera_sensor
 import update_timing
+from camera_prepare import KEY_TROUBLES
 
 STEPS = (
     ("check", "Перевірка камери"),
@@ -130,6 +133,11 @@ UPDATE_TEXT = (
     "Станція сама запише нову прошивку по мережі й підготує камеру знову (≈5 хв). Камера перезапуститься, налаштування "
     "на ній буде записано заново. Дрон має стояти на землі: зніміть пропелери й не вимикайте живлення."
 )
+# Nothing named the camera's sensor, and Uhiles starts only the one driver (camera_sensor.to_correct).
+NO_SENSOR = (
+    "Сенсор цієї камери невідомий, а прошивка Uhiles лише для IMX335. Після прошивки може не бути картинки, а в рідкому "
+    "випадку камера не вийде на зв’язок, і знадобиться програматор."
+)
 UPDATE_STEPS = {"flash": "Оновлення прошивки", "home": "Камера готова до польоту"}
 # The window's steps while the station flashes over the network (owner, 2026-12-10, option «А»: plain Ukrainian, each
 # with its state; done = with the seconds it took, the current one with a bar and the time left): (name while waiting
@@ -154,6 +162,8 @@ TIMED = (
     "trial",
 )  # steps with a bar, a time left and the seconds they took
 POWER = "⚠ Не вимикайте живлення камери"
+CLOSE_WAIT = "Ще нічого не прошивається. Закриєте вікно — прошивання не почнеться."
+STILL_ENDS = "Попереднє прошивання ще закінчується. Зачекайте кілька секунд і натисніть ще раз. "
 CLOSE_NOTE = {
     True: "Вікно можна закрити: оновлення продовжиться, станція сама все доробить.",
     False: "Вікно можна закрити: станція сама все доробить, камера з’явиться на головному екрані.",
@@ -166,6 +176,7 @@ NOT_BACK = (
     "адресах."
 )
 ARMED = "Дрон може бути в польоті: оновлювати прошивку можна лише на землі."
+FLOWN = "На цій камері зараз летять: оновити прошивку можна після посадки."
 ACTION = {"retry": "Спробувати ще раз", "adapter": "Прошити через адаптер", "close": "Закрити"}
 # Before «Прошивка з нуля» the station saves the whole old flash on the PC (camera_flash_backup, owner 2026-12-16).
 BACKUP_SAVED = "Копію старої флешки камери збережено на ПК: {folder}"
@@ -243,6 +254,7 @@ class CameraAdd(QObject):
         self._adapter_way = False  # the question leads to the adapter, not to the network flash
         self._skipped_flash = False
         self._flashed = False
+        self._still_ends = False  # pressed while the flash the closed window gave up was still ending: nothing began
         self._backup_failed = False  # the copy of the old flash could not be made: the window asks what to do
         self._backup_folder = ""  # where that copy was saved (said in the window, «Відкрити папку»)
         self._updating = False  # «Оновити»: a camera on the home screen gets the pinned build of its family
@@ -313,10 +325,11 @@ class CameraAdd(QObject):
         if self._phase == "failed":
             return self._reason
         if self._phase == "confirm":
+            ends = STILL_ENDS if self._still_ends else ""
             if self._updating and not self._adapter_way:
-                return UPDATE_TEXT
-            text = TEXT["confirm-adapter" if self._adapter_way else "confirm"]
-            return f"{self._where} {text}" if self._where else text
+                return ends + UPDATE_TEXT + self._unknown_sensor()
+            text = TEXT["confirm-adapter"] if self._adapter_way else TEXT["confirm"] + self._unknown_sensor()
+            return ends + (f"{self._where} {text}" if self._where else text)
         if self._phase in ("reboot", "prepare", "video", "trial") and self._copies_text:
             return self._copies_text
         if self._phase in ("check", "flash", "prepare", "video", "trial"):
@@ -556,6 +569,8 @@ class CameraAdd(QObject):
                 sub = str(job.get("text") or "")
                 if key == "write" and sub and not sub.startswith("Записую прошивку"):
                     item["sub"] = sub  # the camera's real stage, in Ukrainian («Стираю місце під прошивку»)
+                elif sub == camera_reflash.TEXT["who-flies"]:
+                    item["sub"] = sub
             out.append(item)
         return out
 
@@ -573,8 +588,11 @@ class CameraAdd(QObject):
         """The window can be closed: the flash runs in its own thread and the station's 3-s tick drives the rest
         whether the window is shown or not (close() only hides it in these phases)."""
         if self._phase in ("flash", "reboot", "prepare", "video", "trial"):
-            return CLOSE_NOTE[self._updating]
+            return CLOSE_WAIT if self._only_waits() else CLOSE_NOTE[self._updating]
         return ""
+
+    def _only_waits(self) -> bool:
+        return self._phase == "flash" and self._reflash.waiting(self._id)
 
     # --- the person's buttons ---------------------------------------------------------------------------
     def _begin(self, item, updating=False, label=""):
@@ -596,7 +614,7 @@ class CameraAdd(QObject):
 
     def _new_flash(self):
         """Nothing of an earlier flash, also of an earlier try in the same job."""
-        self._flashed = self._backup_failed = False
+        self._flashed = self._backup_failed = self._still_ends = False
         self._on_trial = self._proved = False
         self._copies_text = self._found_host = self._logged_state = ""
         self._took = {}
@@ -638,8 +656,7 @@ class CameraAdd(QObject):
             return
         self._begin(item, True, str(update.get("label") or ""))
         self._shown = True
-        if self._armed():
-            self._fail("flash", ARMED, "close")
+        if self._in_the_air():
             return
         self._set("confirm")
 
@@ -653,6 +670,21 @@ class CameraAdd(QObject):
         place = self.belongs(item) or {}
         self._access, self._where = (str(place.get(k) or "") for k in ("access", "where"))
         return str(place.get("why") or "") if code in ("foreign", "forged", "unsafe") else ""
+
+    def _in_the_air(self) -> bool:
+        """No update now, and the window says why: this station's drone, or another station flies this camera."""
+        flown = getattr(self._prepare, "flown_by_other", None)
+        unsure = getattr(self._prepare, "flown_unsure", lambda _device: False)
+        if self._armed():
+            self._fail("flash", ARMED, "close")
+        elif (
+            callable(flown) and flown(self._id) and not unsure(self._id)
+        ):  # unsure: the flash itself waits for the word
+            self._fail("flash", FLOWN, "close")
+            self._prepare.ask_who_flies(self._id)  # landed meanwhile: the next press knows
+        else:
+            return False
+        return True
 
     def _armed(self) -> bool:
         armed_now = getattr(self._prepare, "armed_now", None)
@@ -669,8 +701,7 @@ class CameraAdd(QObject):
             return
         if self._updating:
             # The family already on the camera; never while the drone may be flying (checked again here).
-            if self._armed():
-                self._fail("flash", ARMED, "close")
+            if self._in_the_air():
                 return
             self._flash()
             return
@@ -746,8 +777,7 @@ class CameraAdd(QObject):
         action = self.action
         if action == "retry":
             if self._failed_at in ("flash",) + FLASH_STEPS and not self._flashed:
-                if self._updating and self._armed():
-                    self._fail("flash", ARMED, "close")
+                if self._updating and self._in_the_air():
                     return
                 self._flash()
             elif self._updating and self._flashed:
@@ -765,8 +795,10 @@ class CameraAdd(QObject):
     @Slot()
     def close(self):
         """Hides the window. While the camera is being flashed or prepared that goes on (the home screen says
-        «Готую камеру…»); before or after, the camera stays in «Пристрої»."""
-        if self._phase in ("check", "confirm", "adapter", "failed", "claim", "reset"):
+        «Готую камеру…»); before or after, the camera stays in «Пристрої». A flash that only waits to know whether
+        somebody flies is given up: nothing was begun on the camera."""
+        given_up = self._only_waits() and self._reflash.give_up(self._id)
+        if given_up or self._phase in ("check", "confirm", "adapter", "failed", "claim", "reset"):
             self._give_back()
             self._phase = ""
         if self._phase in ("", "done"):
@@ -807,6 +839,10 @@ class CameraAdd(QObject):
     # --- the steps ---------------------------------------------------------------------------------------
     def _item(self):
         return next((x for x in self._devices.items if x.get("id") == self._id), {})
+
+    def _unknown_sensor(self) -> str:
+        named = camera_sensor.plain((self._item().get("openipcIdentity") or {}).get("sensor"))
+        return "" if named else " " + NO_SENSOR
 
     def _added(self, item, updating=None) -> bool:
         updating = self._updating if updating is None else updating
@@ -871,6 +907,10 @@ class CameraAdd(QObject):
 
     def _flash(self, no_backup=False):
         self._new_flash()
+        if self._reflash.ending(self._id):
+            self._still_ends = True
+            self._set("confirm")
+            return
         self._net_flash = True
         self._timeline, self._timeline_at = [(0, "flash")], self._clock()
         self._set("flash")
@@ -956,7 +996,9 @@ class CameraAdd(QObject):
                 self._fail("check", FAIL["unreachable"], "retry")
             return
         state = self._prep_state()
-        if state in ("failed", "needs-flash", "no-access") and (self._clock() < self._deadline or self._watched()):
+        if state in ("failed", "needs-flash", "no-access", *KEY_TROUBLES) and (
+            self._clock() < self._deadline or self._watched()
+        ):
             self._prepare.again(self._id)
         else:
             self._update()
@@ -1050,6 +1092,8 @@ class CameraAdd(QObject):
                 self._fail("check", self._prepare.stateText(self._id), "close")
             elif state == "failed":
                 self._fail("check", FAIL["unreachable"], "retry")
+            elif state in KEY_TROUBLES:  # the camera is fine, Windows gives no key to it: nothing to flash
+                self._fail("check", self._prepare.stateText(self._id), "retry")
             elif state == "archived-other":
                 self._fail("check", FAIL["archived-other"], "close")
             elif state == "no-video":
@@ -1060,6 +1104,8 @@ class CameraAdd(QObject):
             self._fail("video", FAIL["no-video"], "retry")
         elif state == "archived-other":
             self._fail("prepare", FAIL["archived-other"], "close")
+        elif late and state in KEY_TROUBLES:
+            self._fail("prepare", self._prepare.stateText(self._id), "retry")
         elif late and self._watched():
             pass  # the watch of its two copies says how long to wait, not this window's own clock
         elif self._updating and self._flashed and late and state in ("", "failed", "no-access"):

@@ -11,6 +11,7 @@ import camera_prepare
 import camera_reflash
 import camera_touch
 import main
+import who_flies
 import wireguard_hub
 from camera_touch import CameraTouch
 from test_agent_guard_shell import ID_A, ID_B, Cam, cam  # noqa: F401 - the fixture
@@ -213,6 +214,46 @@ def test_a_camera_somebody_flies_is_never_flashed(tmp_path, monkeypatch, what):
     assert state["state"] == "failed" and state["text"] == camera_reflash.TEXT["flying"] and order == []
 
 
+@pytest.mark.parametrize("what", ["start", "restoreStock"])
+@pytest.mark.parametrize("armed", (None, False))
+def test_a_camera_flown_by_a_station_outside_the_group_is_never_flashed(tmp_path, monkeypatch, what, armed):
+    """Fourth review of PR 1089, 2: nobody flashes a drone in the air, its arm state known or not."""
+    reflash, order = reflash_of(tmp_path, monkeypatch, armed=lambda: armed)
+    reflash.flown_by_other = lambda d: d == "c1"
+    getattr(reflash, what)("c1", **({"ground": True} if what == "start" else {}))
+    state = reflash.stateFor("c1")
+    assert state["state"] == "failed" and state["text"] == camera_reflash.TEXT["flying"] and order == []
+
+
+@pytest.mark.parametrize("how", ("the word", "the agent's note"))
+@pytest.mark.parametrize("since", (1, 2))
+def test_a_flight_that_began_while_the_firmware_was_on_its_way(tmp_path, monkeypatch, how, since):
+    reflash, order = reflash_of(tmp_path, monkeypatch)
+    plain, asked = reflash._shell, [0]
+
+    def shell(*a):
+        session = plain(*a)
+        run = session.run
+
+        def answer(command):
+            if command.startswith("uh_touch="):
+                asked[0] += 1
+            if command == who_flies.COMMAND and how != "the word" and asked[0] >= since:
+                return 0, f"w_now=500\nw_ours=1\nw_armed=u\nw_at=499\nw_fly=1\nw_pilot={ID_B}\n"
+            return run(command)
+
+        session.run = answer
+        return session
+
+    reflash._shell = shell
+    if how == "the word":
+        reflash.flown_by_other = lambda d: asked[0] >= since
+    reflash.start("c1", ground=True)
+    state = reflash.stateFor("c1")
+    assert state["state"] == "failed" and state["text"] == camera_reflash.TEXT["flying"]
+    assert "sysupgrade" not in order
+
+
 @pytest.mark.parametrize("since", [1, 2])
 def test_the_camera_itself_says_it_flies(tmp_path, monkeypatch, since):
     """since=2: the other station armed while the firmware was on its way."""
@@ -347,7 +388,7 @@ def test_what_a_restart_waits_for():
     tree = ast.parse(SOURCE)
     fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "restart_allowed")
     text = ast.unparse(fn)
-    assert "group.others_fly()" in text, "nor under the flight of another PC of the group"
+    assert "group.why_others()" in text, "nor under the flight of another PC of the group"
     assert "armed" in text and "camera_reflash.busy" in text and "camera_flash.busy" in text
     assert "rt.restart_allowed = restart_allowed" in SOURCE
 
@@ -385,7 +426,7 @@ def test_the_server_pc_is_not_moved_to_another_server_under_a_flight(tmp_path):
 def test_it_is_wired():
     from test_main_startup_helpers import SOURCE as START
 
-    assert "account.othersFly = group.others_fly" in START
+    assert "account.othersFly = group.why_others" in START
     from test_main_startup_helpers import SOURCE
 
     assert SOURCE.count("touch=camera_touch") == 3, "preparation, flashing and the guard ask the same helper"
@@ -442,6 +483,7 @@ def test_the_refusal_is_shown_until_the_camera_takes_the_settings():
     prep = camera_prepare.CameraPreparation.__new__(camera_prepare.CameraPreparation)
     camera_prepare.QObject.__init__(prep)
     prep._devices, prep._refusals, prep._wg_next, prep._busy = Items(), {}, {}, "cam"
+    prep._key_notes = {}
     prep._pass_due, prep._soon = lambda *_: False, lambda: None
     prep._wg_done("cam", {"state": "done", "wireguard": {"state": "full"}, "cloudPass": {"state": "old"}})
     assert "немає вільного місця" in prep.preparedFor("cam")["note"]

@@ -4,6 +4,7 @@ wind, landing zone, link test, reports, preflight check, «Заборона ар
 import camera_only
 import connections_runtime
 from app_paths import ACCOUNT_DATA, PERSONAL_DATA
+from key_frame import damage_pct
 from startup_objects import publish
 from version import VERSION, WINDOW_TITLE
 
@@ -122,7 +123,7 @@ def build(rt):
         )
         # Packets come but no picture (a new decoder waits for a full frame): ask the camera for one, every time.
         key_frame.observe(
-            0 if link_monitor.lost else details.get('lossPct', 0),
+            0 if link_monitor.lost else damage_pct(details),
             waiting=bool(link_monitor.lost and link_doctor.code == 'no-picture'),
         )
 
@@ -210,7 +211,7 @@ def build(rt):
         sample['alerts'] = {
             a['code']: {'level': a.get('level', ''), 'text': a.get('text', '')} for a in flight_alerts.alerts
         }
-        for key in ('lossPct', 'jitterMs', 'kbps', 'smoothingMs', 'internet', 'hiddenFrames', 'frozenMs'):
+        for key in ('lossPct', 'cutPackets', 'jitterMs', 'kbps', 'smoothingMs', 'internet', 'hiddenFrames', 'frozenMs'):
             if key in details:
                 sample[key] = details[key]
         sample.update(auto_fed)
@@ -295,10 +296,16 @@ def build(rt):
             'gDishOutage': status.get('outageText') or None,
         }
 
+    import camera_logs
+
+    seat = camera_logs.Seat(camera_agent.flown_elsewhere)
+
     def recorder_sample(slow):
         device_id = d.activeId
         link = camera_agent.link
         tel = telemetry.telemetry or {}
+        if device_id:
+            seat.note(device_id, tel.get('armed'))
         age = controller_actions.channelsAge()
         sample = {
             'fps': link_monitor.fps,
@@ -335,6 +342,7 @@ def build(rt):
         sample.update(
             {
                 'lossPct': details.get('lossPct'),
+                'cutPackets': details.get('cutPackets'),
                 'linkLossPct': auto_fed.get('linkLossPct'),
                 'jitterMs': details.get('jitterMs'),
                 'kbps': details.get('kbps'),
@@ -397,9 +405,14 @@ def build(rt):
         return sample
 
     def pull_camera_logs(folder, header):
-        # After the flight: the camera's own logs, read-only, over the station's key login (when it answers).
-        import camera_logs
+        def nobody_since(camera, moment):
+            # Without a group the camera's own word is all there is, and enough; it is not asked for here.
+            if group.grouped():
+                return group.nobody_flies_since(camera, moment)
+            return camera_agent.answers_here(camera) or camera_agent._who.nobody_since(camera, moment)
 
+        known_free = camera_logs.Free(camera_agent, nobody_since)
+        # After the flight: the camera's own logs, read-only, over the station's key login (when it answers).
         # The camera may have come back at another address after a hang (2026-12-09): by its id, the live connection
         # first, then its tunnel address, the record's address (a search keeps it current) and where it was seen last.
         device_id = header.get('cameraId') or ''
@@ -419,7 +432,17 @@ def build(rt):
                 d.last_seen_address(device_id),
             )
 
-        camera_logs.pull(folder, hosts, dish_shell)
+        def free():
+            # Not in the middle of this station's next flight either.
+            return not d.activeId and known_free(device_id)
+
+        camera_logs.pull(
+            folder,
+            hosts,
+            dish_shell,
+            elsewhere=lambda: seat.leave_alone(device_id),
+            free=free if seat.waits(device_id) else None,
+        )
 
     import camera_journal
     import camera_photo
@@ -450,11 +473,23 @@ def build(rt):
 
     link_monitor.station_restart = flight_alerts.station_restart = flown_camera_restart
 
+    link_tape = None
+    import link_recorder
+
+    if link_recorder.wanted():  # a test day's tool, off as a rule
+        link_tape = link_recorder.FlightTape(
+            camera_agent,
+            relay=lambda: connections.relay_for(d.activeId),
+            # A station that only watches, or does not know yet who flies, sends the camera nothing.
+            host=link_recorder.PilotsHost(camera_agent, lambda: d.activeId, connections.control_host),
+            dish=lambda: starlink_dish.status if starlink_dish.available else {},
+        )
     black_box = BlackBoxRuntime(
         flight_sample,
         flight_header,
         recorder_sample=recorder_sample,
         after_flight=pull_camera_logs,
+        link_tape=link_tape,
         armed_changes=telemetry.take_armed,
     )
     wireguard_hub.networkChanged.connect(lambda: flight_recorder.event('pc-network', 'мережа ПК змінилась'))
@@ -479,7 +514,9 @@ def build(rt):
     from flight_time_left import FlightTimeLeftRuntime
     from osd_compass import OsdCompassRuntime
 
-    flight_time_left = FlightTimeLeftRuntime(telemetry, lambda: rt.s.alertThresholds)
+    flight_time_left = FlightTimeLeftRuntime(
+        telemetry, lambda: rt.s.alertThresholds, source=lambda: rt.fc_link.stream_device
+    )
     osd_compass = OsdCompassRuntime(telemetry, map_marks)
     osd_compass.wind_forecast = lambda: wind_runtime.wind  # the controller's own wind (ArduPilot WIND) comes first
     osd_compass.landing = lambda: landing_zone_runtime.prediction
@@ -510,7 +547,7 @@ def build(rt):
             sample['reachable'] = sample['reachable'] or (not link_monitor.lost and link_monitor.fps > 0)
             if kind == 'static':
                 sample.update(latencyMs=None, pushed=True)
-            for key in ('lossPct', 'jitterMs', 'smoothingMs'):
+            for key in ('lossPct', 'cutPackets', 'jitterMs', 'smoothingMs'):
                 if key in details:
                     sample[key] = details[key]
         return sample
@@ -534,6 +571,14 @@ def build(rt):
     from camera_blackbox import CameraBlackBox
 
     camera_black_box = CameraBlackBox(station_reports, dish_shell, boots_file=DATA / 'camera-boots.json')
+
+    def flown_from_another_station(host):
+        # An address no saved camera has any more is the open camera's (its tunnel's, after a silence): not «nobody's».
+        device_id = rt.connections.device_at(host) or d.activeId
+        # ... and with no camera open either it is not known whose it is, so nor who flies it: no login.
+        return not device_id or camera_agent.flown_elsewhere(device_id) or camera_agent.leave_alone(device_id)
+
+    camera_black_box.leave_alone = flown_from_another_station
     starlink_dish.outageSeen.connect(black_box.noteStarlink)  # the dishes' outages in «Підсумок польоту» (p2)
     # The dish's update / reboot-required ban (owner 2026-12-16): the station's events and the flight's black box.
     starlink_dish.safetyChanged.connect(black_box.noteStarlinkSafety)

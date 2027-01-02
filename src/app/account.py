@@ -96,8 +96,12 @@ class AccountRuntime(QObject):
         self._dismissed = False
         self._last_created = ''
         self._in_flight = False
+        self.let_go = (
+            None  # (what follows) -> '' or why not: this PC's own groups come off its hub first (group_runtime)
+        )
         self.othersFly = lambda: ''  # who else flies over this PC, its group's server ('?' = not known yet)
         self.droneArmed = lambda: False  # known armed, also when left at home with «Вийти» (startup_cameras)
+        self.droneSilent = lambda: ''  # of them, last seen armed and heard no more: what to do (armed_memory)
         self.this_hub_key = lambda: ''  # this PC's WireGuard public key (set by main)
         self._registry = self._load()
         self._active = active or app_paths.active_id(self._registry)
@@ -457,11 +461,16 @@ class AccountRuntime(QObject):
         """Why another account or server cannot be opened now ('' = it can): the station starts anew for it."""
         if self._in_flight:
             return 'Спершу завершіть політ.'
+        silent = self.droneSilent()
+        if silent:
+            return silent + '.'
         if self.droneArmed():
             return 'Мотори увімкнено. Спершу посадіть його й вимкніть мотори.'
         who = self.othersFly()
         if who == '?':
             return 'Ще не відомо, чи хтось із групи летить через цей ПК. Спробуйте за хвилину.'
+        if who.endswith('.'):
+            return who  # a sentence already (group_runtime.why_others)
         return f'Зараз через цей ПК летить {who}. Спробуйте після посадки.' if who else ''
 
     @Slot(str, str, result=str)
@@ -517,6 +526,20 @@ class AccountRuntime(QObject):
             return busy
         if person.get('password') and not check_password(password, person['password']):
             return 'Пароль неправильний.'
+        if (
+            self.let_go is not None
+            and person_id == self.personId
+            and any(s['mode'] == 'owner' for s in person['servers'])
+        ):
+            return self.let_go(lambda: self.remove_now(person_id))
+        return self.remove_now(person_id)
+
+    def remove_now(self, person_id):
+        """removePerson when its groups are off this PC's hub. '' or a reason."""
+        person = self._person(person_id)
+        busy = self.whyNotSwitch()
+        if person is None or busy:
+            return busy or 'Немає такого акаунта.'
         current = self._person()
         self._people().remove(person)
         for s in person['servers']:

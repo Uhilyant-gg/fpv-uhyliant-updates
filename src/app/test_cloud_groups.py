@@ -268,7 +268,7 @@ def test_a_server_removed_from_the_list_leaves_its_cloud_group(tmp_path, monkeyp
         runtime.askLeave(sid)
         client.calls.clear()
         assert runtime.removeServer(sid) == bool(action)
-        assert [c[0] for c in client.calls] == ([action] if action else [])
+        assert [c[0] for c in client.calls if c[0] != 'read'] == ([action] if action else [])
         assert [s['mode'] for s in account.servers] == (['local'] if action else ['local', 'owner'])
 
 
@@ -1030,6 +1030,89 @@ def test_a_pc_the_cloud_holds_asks_for_its_place_once():
     me = station(3)
     joining(client, [refusal('barred', 'held'), refusal('barred', 'waiting'), a_group(dict(me, wgAddress='10.47.0.6'))])
     assert [c[0] for c in client.calls].count('station') == 1
+
+
+@pytest.mark.parametrize('read', [True, False])
+def test_a_key_store_that_cannot_be_read_is_named_when_the_group_refuses_the_pc(read):
+    """Bench 2.1.54: joining then said «увімкніть тунель … або оновіть станцію»."""
+    from group_server import wg_node
+
+    hub, client = FakeHub(), FakeClient()
+    me = {'node': wg_node(hub.own_key()), 'wgKey': hub.own_key()}
+    if read:
+        me.update(v='2.1.54', ssh='ssh-ed25519 ' + 'A' * 68, meet='b' * 32)
+    client.join = lambda *a, **k: {'id': 'g' * 32, 'state': 'member'}
+    left, reports = [refusal('station', 'none'), refusal('station', 'none')], []
+
+    def answer(session, gid, since=-1):
+        raise left.pop(0)
+
+    client.read = answer
+    join = CloudJoin(hub, client, lambda: cloud_api.Session('p@x.com', 't'), sleep=lambda s: None)
+    join.station = lambda: dict(me)
+    assert join.run(CODE, {}, lambda *a: reports.append(a)) == {'status': 'failed'}
+    # With its mailbox and key said, the refusal is something else: the old words.
+    assert reports[-1][1] == cloud_groups.TEXT['update' if read else 'key store']
+
+
+@pytest.mark.parametrize('where', ['join', 'read', 'act', 'no session'])
+@pytest.mark.parametrize('read', [True, False])
+def test_the_key_store_is_named_however_the_join_is_refused(where, read):
+    """The worker answers «update» to a PC that said no mailbox or SSH key; with the whole store unreadable there is
+    no session to ask with at all."""
+    from group_server import wg_node
+
+    hub, client = FakeHub(), FakeClient()
+    me = {'node': wg_node(hub.own_key()), 'wgKey': hub.own_key()}
+    if read:
+        me.update(v='2.1.54', ssh='ssh-ed25519 ' + 'A' * 68, meet='b' * 32)
+
+    def refuse(code, state=''):
+        def call(*a, **k):
+            raise refusal(code, state)
+
+        return call
+
+    client.join = refuse('update') if where == 'join' else lambda *a, **k: {'id': 'g' * 32, 'state': 'member'}
+    client.read = refuse('update') if where == 'read' else refuse('station', 'none')
+    client.act = refuse('update')
+    session = None if where == 'no session' else cloud_api.Session('p@x.com', 't')
+    reports = []
+    join = CloudJoin(hub, client, lambda: session, sleep=lambda s: None)
+    join.store_trouble = lambda: '' if read else 'no store'
+    join.station = lambda: dict(me)
+    assert join.run(CODE, {}, lambda *a: reports.append(a)) == {'status': 'failed'}
+    old = cloud_groups.TEXT['session' if where == 'no session' else 'update']
+    assert reports[-1][1] == (old if read else cloud_groups.TEXT['key store'])
+
+
+def test_a_key_store_that_reads_but_does_not_write_is_named_rightly():
+    """The station has no key of its own yet and cannot keep one: «не може прочитати» was not true."""
+    from group_server import wg_node
+    from station_ssh_key import PC_KEY_NAME, StationSshKey
+
+    class ReadOnly:
+        available = True
+
+        def get(self, name):
+            return None
+
+        def put(self, name, value):
+            raise OSError('1312')
+
+    hub, client = FakeHub(), FakeClient()
+    me = {'node': wg_node(hub.own_key()), 'wgKey': hub.own_key()}
+    me['ssh'] = StationSshKey(ReadOnly(), PC_KEY_NAME).public_line()
+    assert me['ssh'] == ''
+
+    def refuse(*a, **k):
+        raise refusal('update')
+
+    client.join = refuse
+    reports = []
+    join = CloudJoin(hub, client, lambda: cloud_api.Session('p@x.com', 't'), station=lambda: dict(me))
+    assert join.run(CODE, {}, lambda *a: reports.append(a)) == {'status': 'failed'}
+    assert 'сховищ' in reports[-1][1] and 'зберегти чи прочитати' in reports[-1][1], reports[-1][1]
 
 
 def test_a_group_whose_server_pc_was_never_on_says_so():

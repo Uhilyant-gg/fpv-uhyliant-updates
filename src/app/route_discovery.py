@@ -7,6 +7,8 @@ from concurrent.futures.thread import ThreadPoolExecutor
 from html import unescape
 
 import camera_identity
+import camera_outgoing
+import camera_sensor
 import firmware_pin
 import own_firmware
 
@@ -486,7 +488,8 @@ OURS_PROBE = None
 _OURS_SPLIT = "#uh-split#"
 OURS_COMMAND = (
     f"{firmware_pin.RELEASE_COMMAND}; echo '{_OURS_SPLIT}'; {camera_identity.READ_COMMAND}; echo '{_OURS_SPLIT}'; "
-    "fw_printenv -n soc 2>/dev/null; echo; fw_printenv -n sensor 2>/dev/null"
+    f"fw_printenv -n soc 2>/dev/null; echo; {camera_sensor.COMMAND}; echo '{_OURS_SPLIT}'; "
+    f"{camera_outgoing.PILOT_COMMAND}"
 )
 
 
@@ -503,15 +506,15 @@ def _ssh_banner(host, cancel) -> str:
 
 
 def parse_ours(text) -> dict:
-    """OURS_COMMAND's answer → {} (not our firmware) or {cameraId, mac, macs, release, version, soc, sensor}."""
-    parts = (str(text or "").split(_OURS_SPLIT) + ["", "", ""])[:3]
+    """OURS_COMMAND's answer → {} (not our firmware) or {cameraId, mac, macs, release, version, soc, sensor,
+    pilot}."""
+    parts = (str(text or "").split(_OURS_SPLIT) + ["", "", "", ""])[:4]
     release = firmware_pin.parse_release(parts[0])
     if not own_firmware.is_ours(release):
         return {}
     seen = camera_identity.parse_read(parts[1])
-    rows = [x.strip().lower() for x in parts[2].splitlines() if x.strip()]
+    rows = [x.strip().lower() for x in parts[2].splitlines() if x.strip() and " " not in x.strip()]
     soc = rows[0] if rows and re.match(CHIP_LOOKS, rows[0]) else ""
-    sensor = rows[1] if len(rows) > 1 and re.match(CHIP_LOOKS, rows[1]) else ""
     return {
         "cameraId": seen["cameraId"],
         "mac": seen["mac"],
@@ -520,7 +523,8 @@ def parse_ours(text) -> dict:
         "release": parts[0],
         "version": str(release.get("UHYLIANT_VERSION") or ""),
         "soc": soc,
-        "sensor": sensor,
+        "sensor": camera_sensor.of(parts[2]),
+        "pilot": camera_outgoing.parse_pilot(parts[3]),
     }
 
 
@@ -544,6 +548,8 @@ def _ours_into(host, result, cancel):
         result["mac"] = ours["mac"]
     if ours.get("chip"):
         result["chip"] = ours["chip"]  # matched to a saved camera by its chip serial first (camera_identity)
+    if ours.get("pilot"):
+        result["pilot"] = ours["pilot"]
     result["services"].append("SSH (ключ станції)")
     result["evidence"].append("Uhiles: /etc/os-release через SSH-ключ станції")
     identity["verified"] = True
@@ -702,6 +708,15 @@ def discover_targets(targets, cancel, progress=None, on_found=None):
                 progress(done, total, len(found))
     attach_macs(found)
     return sorted(found, key=lambda item: int(ipaddress.ip_address(item["host"])))
+
+
+def still_there(host, macs, cancel, read=None) -> bool:
+    """A camera that did not let the search in is at ``host`` all the same: its SSH port answers and the address is of its
+    own network card. One TCP connect, no login."""
+    if not macs or not _tcp_open(host, 22, cancel):
+        return False
+    table = camera_identity.unique_neighbours((read or camera_identity.neighbour_macs)())
+    return table.get(str(host), "") in macs
 
 
 def attach_macs(items, read=None):

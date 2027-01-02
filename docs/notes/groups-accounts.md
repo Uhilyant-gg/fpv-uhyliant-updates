@@ -130,6 +130,11 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   only the key of who prepared it); a pilot whose answers were lost has no spare packets, may get the lowest video
   level, and its video address is not put back, until the first answer reaches it (the hold and the controls go on); arm state not known with a controller there (CRSF only) = no opening over a pilot at home, today's
   rules; «Адреса станції» (port 0) is not put back by the agent; an agent before 2.1.54 knows none of it.
+  A trial station (from rc11) is another station than the installed one of the same PC: `trial_main.another_station` gives its agent
+  secrets of its own (session, boot key, resume secret; others for another data folder) and the name «PC-trial»; before, they were
+  one to the camera and one could take the flying one's session. Shared on purpose: the cameras' passwords, SSH keys, the place in the group. Changing
+  between the two on one camera rewrites its boot config, as between two PCs. The keys stay in Windows' store after the trial's folder is deleted. Tests only
+  (`tools/test_trial_own_keys.py`), NOT on a real camera.
   A restart that the group or the cloud asks for says why on the screen, any page, 4 s before (`main.RESTART_WHY`, `RestartNotice.qml`).
   Thermal and sound do not reach a reader either (the notice says all three). The camera-features questions over SSH every
   10 s came from the same «loss» (link_doctor → camera_features.ask_lost) and stop with it. NOT repaired, another cause:

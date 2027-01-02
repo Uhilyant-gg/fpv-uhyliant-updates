@@ -19,6 +19,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
+import thread_start
 import window_layout as layout
 from video import VideoRuntime
 from window_layout import DEFAULT_WIDTH, GAP, MAX_WIDTH, MIN_WIDTH  # noqa: F401 (kept importable from here)
@@ -956,7 +957,7 @@ class ExtraWindowsRuntime(QObject):
 
     @staticmethod
     def _in_background(work):
-        threading.Thread(target=work, name="windows-file", daemon=True).start()
+        thread_start.start(threading.Thread(target=work, name="windows-file", daemon=True))
 
     def _look_later(self):
         try:

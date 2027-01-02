@@ -15,8 +15,9 @@ ColumnLayout {
  readonly property string cloudState: known ? cloudAccount.state : "off"
  readonly property bool confirming: known && cloudAccount.confirming
  readonly property bool forgotten: known && cloudAccount.forgotten
- // The password is asked only when the cloud cannot go on by itself (cloudAccount.note says so).
- readonly property bool asksPassword: !confirming && !forgotten && known && cloudAccount.note !== "" && account.email !== ""
+ // The password is asked only when the cloud cannot go on by itself (cloudAccount.note says so). Signed in, a note is
+ // only a warning (the sign-in could not be kept): nothing to type.
+ readonly property bool asksPassword: !confirming && !forgotten && known && cloudAccount.note !== "" && account.email !== "" && cloudState !== "on" && cloudState !== "offline"
  spacing: 8
  PlainText {
   objectName: "cloudStatus"

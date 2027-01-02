@@ -61,7 +61,7 @@ QtObject {
   if (video.state !== "playing") return line("warn", "камера: підключення…", "", "Зачекайте кілька секунд: станція підключає відео сама.")
   // Fewer frames than set (real SSC30KQ 2026-12-10: 5 instead of 30 after a reboot; the camera's agent reads them).
   var vp = typeof videoPresets !== "undefined" && videoPresets !== null ? videoPresets : null
-  if (vp !== null && vp.fpsNote) return line("warn", vp.fpsNote, vp.fpsBrief, "Нічого робити не треба: станція повертає частоту кадрів сама." + (grounded ? " Якщо не минає — вимкніть і ввімкніть дрон." : ""))
+  if (vp !== null && vp.fpsNote) return line("warn", vp.fpsNote, vp.fpsBrief, "Нічого робити не треба: станція повертає частоту кадрів сама." + (grounded ? " Якщо не минає — натисніть «Перезапустити камеру» в «Обладнанні»." : ""))
   return line("ok")
  }
  readonly property var cameraHealth: follows(cameraHealthNow, noPicture && !pictureHere && health.videoService === false)
@@ -122,13 +122,13 @@ QtObject {
     ? (connectionsRuntime.cameraFacts[devicesModel.activeId] || {}) : {}
   var cf = typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? cameraFeatures : null
   if (cf && cf.softwareText !== "") return cf.softwareUpdate ? line("warn", "є нова прошивка камери", "", "Оновіть камеру на землі (⚙ камери → «Обслуговування»); у польоті не оновлюйте.") : line("ok")
-  return f.firmware || f.variant || f.version ? line("ok") : line(setup ? "off" : "unknown", "версію прошивки камери ще не прочитано", "прошивка: ще читаю")
+  return f.firmware || f.variant || f.version ? line("ok") : line(setup || videoElsewhere ? "off" : "unknown", "версію прошивки камери ще не прочитано", "прошивка: ще читаю")
  }
  readonly property var agent: {
   var s = typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.agentText : ""
   if (s === "" || rebooting) return line("off")
   if (s.indexOf("працює") === 0) return line("ok")
-  if (s === "не відповідає") return line("warn", "прошивка камери не відповідає", "", grounded ? "Перезапустіть камеру (вимкніть і ввімкніть дрон); без цього Авто-режим і керування з пульта не працюють."
+  if (s === "не відповідає") return line("warn", "прошивка камери не відповідає", "", grounded ? "Станція запускає її знову сама. Якщо не минає — натисніть «Перезапустити камеру» в «Обладнанні»; без цього Авто-режим і керування з пульта не працюють."
     : (lost ? "Зв’язок з камерою втрачено: станція перепідключається сама." : "Станція пробує зв’язатися сама. Без цього Авто-режим і керування з пульта не працюють."))
   return line("unknown", "прошивка камери: " + s, fit("прошивка камери: " + s, "прошивка камери: невідомо"))
  }
@@ -143,7 +143,7 @@ QtObject {
   if (typeof fcLink === "undefined" || fcLink === null) return line("off")
   if (fcLink.streaming) return line("ok")
   if (setup || rebooting) return line("off")
-  return fcLink.text.indexOf("не знайдено") >= 0 ? line("warn", "польотник на портах камери не знайдено", "польотник: не знайдено", grounded ? "Перезапустіть камеру: під час увімкнення вона сама шукає польотник. Перевірте дріт UART." : "Перевірте дріт UART між камерою й польотником: камера шукає польотник під час увімкнення.") : line("unknown", "порт польотника: " + fcLink.text, fit("порт польотника: " + fcLink.text, "порт польотника: шукаю"))
+  return fcLink.text.indexOf("не знайдено") >= 0 ? line("warn", "польотник на портах камери не знайдено", "польотник: не знайдено", grounded ? "Перевірте дріт UART. Потім натисніть «Перезапустити камеру» в «Обладнанні»: під час запуску вона сама шукає польотник." : "Перевірте дріт UART між камерою й польотником: камера шукає польотник під час увімкнення.") : line("unknown", "порт польотника: " + fcLink.text, fit("порт польотника: " + fcLink.text, "порт польотника: шукаю"))
  }
  readonly property var fc: follows(fcNow, noPicture)
  readonly property var fcNow: {
@@ -155,7 +155,7 @@ QtObject {
   // for 9 s, and the data did not come at all; bench 2.1.47: a green dot at «немає даних» while the camera restarted).
   if (rebooting) return line("unknown", "чекаю дані польотника", "", "Зачекайте кілька секунд.")
   var stuck = typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.stuckText : ""
-  if (stuck) return line("bad", "польотник: немає даних — " + stuck, "прошивка камери не відповідає", grounded ? "Перезапустіть камеру (вимкніть і ввімкніть дрон)." : "Станція пробує зв’язатися сама.")
+  if (stuck) return line("bad", "польотник: немає даних — " + stuck, "прошивка камери не відповідає", stuck.indexOf("інша станція") >= 0 ? "Нічого не робіть: камера звільниться, коли та станція закінчить." : "Станція пробує зв’язатися сама.")
   // The flight screen has just opened: the data are due in a few seconds (bench 2.1.46: amber for 2–5 s at every «▶»).
   if (!fcSeen && typeof fcLink !== "undefined" && fcLink !== null && fcLink.expecting === true) return line("unknown", "чекаю дані польотника", "", "Зачекайте кілька секунд.")
   // Amber as its message (owner 2026-12-23: red is only «no picture» and «commands do not reach the drone»).
@@ -177,10 +177,19 @@ QtObject {
   var t = telemetry
   if (!fcLive || !known(t.batteryVoltage) || Number(t.batteryVoltage) <= 0) return line("off")
   var cell = known(t.cellVoltage) ? Number(t.cellVoltage) : -1, left = known(t.batteryRemaining) ? Number(t.batteryRemaining) : -1
-  var words = cell > 0 ? String(cell.toFixed(2)).replace(".", ",") + " В/банку" : Math.round(left) + "%"
+  // A drone may fly on two: the emptiest counts (as in preflight_check).
+  var others = t.otherBatteries || [], second = false
+  for (var i = 0; i < others.length; i++) {
+   var c = known(others[i].cellVoltage) ? Number(others[i].cellVoltage) : -1, p = known(others[i].batteryRemaining) ? Number(others[i].batteryRemaining) : -1
+   if (c > 0 && (cell <= 0 || c < cell)) cell = c
+   if (p >= 0 && (left < 0 || p < left)) { left = p; second = true }
+  }
+  var byPercent = second && left < 20 && !(cell > 0 && cell < cellMin)  // the other one's percent, not the first one's volts
+  var words = cell > 0 && !byPercent ? String(cell.toFixed(2)).replace(".", ",") + " В/банку" : Math.round(left) + "%"
   // On the ground a low battery is only amber, however low (owner 2026-12-21); red stays for a drone that flies.
   var low = cell > 0 && cell < cellMin
-  if ((t.armed === true && (low || (left >= 0 && left < 10))) || alertLevel("cell-voltage-low") === "bad") return line("bad", "батарея розряджена: " + words, "батарея: " + words)
+  // 0 is also what a monitor with no capacity set sends: from the second battery never red (as in flight_alerts).
+  if ((t.armed === true && (low || (left >= (second ? 1 : 0) && left < 10))) || alertLevel("cell-voltage-low") === "bad") return line("bad", "батарея розряджена: " + words, "батарея: " + words)
   if (low || alertLevel("cell-voltage-low") === "warn" || (left >= 0 && left < 20)) return line("warn", "батарея низька: " + words, "батарея: " + words, "Замініть акумулятор на заряджений перед польотом.", "батарея: " + words + " — низька")
   return line("ok")
  }

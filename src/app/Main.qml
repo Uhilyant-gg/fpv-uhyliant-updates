@@ -8,8 +8,9 @@ import Uhyliant.Video
 
 ApplicationWindow {
     id: w
-    visible: true
-    visibility: Window.Maximized
+    // Not shown by itself: main.py shows it where the pilot left it (window_memory); shown here first it flashed on the
+    // main display (bench 2.1.54).
+    visible: false
     flags: Qt.Window | Qt.FramelessWindowHint
     // Laid out for 1024×640 points. A display with fewer gets its own scale before Qt starts (screen_fit.py: Windows
     // scale 125–200 %); one with fewer real pixels than that still gets the whole window: it shrinks to the display.
@@ -121,9 +122,34 @@ ApplicationWindow {
         if (!w.setupMode && ui.mainDetached === true && Qt.application.screens.length > 1)
             w.primaryDetached = true;
     }
+    // A camera left half written comes back only with the programmer (O18): while one is being written the station stays
+    // open. The longest way, the programmer's, takes 10-15 min; after twice that the work hangs and holds nobody. Every
+    // camera has its own 30 min, counted by a timer: the PC's clock may be set in the middle.
+    readonly property var camerasWritten: (cameraFlash?.busy === true ? ["adapter"] : []).concat(Object.entries(cameraReflash?.states ?? {}).filter(e => e[1].state === "working").map(e => e[0]))
+    property var cameraWrittenMinutes: ({})
+    function countWritten(more) {
+        var now = {};
+        for (const id of camerasWritten)
+            now[id] = id in cameraWrittenMinutes ? cameraWrittenMinutes[id] + more : 0;
+        cameraWrittenMinutes = now;
+    }
+    onCamerasWrittenChanged: countWritten(0)
+    Timer {
+        id: cameraWrittenClock
+        interval: 60000
+        repeat: true
+        running: w.camerasWritten.length > 0
+        onTriggered: w.countWritten(1)
+    }
     // Alt+F4 / «Закрити» on the taskbar in flight must not drop the control: ask first (the «Вийти» button of
     // QuitConfirm sets closingDown itself and then closes for real). The same with an armed drone left at home (F14).
     onClosing: function (close) {
+        if (camerasWritten.some(id => (cameraWrittenMinutes[id] ?? 0) < 30)) {
+            close.accepted = false;
+            closingDown = false;
+            sayRestart("Камера зараз прошивається. Станцію можна закрити, коли прошивку буде завершено.");
+            return;
+        }
         var real = telemetryRuntime.fields;  // not «t»: its sample numbers in «Налаштування екрана» are of an armed drone
         if (!closingDown && (connected || (real.connected === true && real.armed === true))) {
             close.accepted = false;
@@ -175,8 +201,9 @@ ApplicationWindow {
     readonly property bool cameraTwoBig: {
         if (setupMode)
             return false;
-        for (var i = 0; i < extraWindows.windows.length; i++) {
-            var win = extraWindows.windows[i] || {};
+        var windows = extraWindows.windows;  // taken once: every read makes the whole list again
+        for (var i = 0; i < windows.length; i++) {
+            var win = windows[i] || {};
             if (win.open === true && win.channel === 1 && (i === mainSource || win.fullscreen === true))
                 return true;
         }
@@ -234,8 +261,9 @@ ApplicationWindow {
     // Shift+U: «Камера 2 · USB» and the main video change places (owner 2026-12-16, the generic swap with the main
     // camera); again = back. The capture follows the camera that is big (bigWindow).
     function thermalWindowIndex() {
-        for (var i = 0; i < extraWindows.windows.length; i++) {
-            var win = extraWindows.windows[i] || {};
+        var windows = extraWindows.windows;  // taken once: every read makes the whole list again
+        for (var i = 0; i < windows.length; i++) {
+            var win = windows[i] || {};
             if (win.open === true && win.streamKind === "thermal")
                 return i;
         }
@@ -289,13 +317,9 @@ ApplicationWindow {
             startSecondary();
     }
     function connectDevice(id) {
-        var item = null;
-        for (var i = 0; i < devicesModel.items.length; i++) {
-            if (devicesModel.items[i].id === id) {
-                item = devicesModel.items[i];
-                break;
-            }
-        }
+        var item = devicesModel.items.find(function (x) {
+            return x.id === id;
+        });
         if (!item || item.onboardingState !== "ready")
             return;
         stopPrimary();
@@ -308,11 +332,14 @@ ApplicationWindow {
             startSelected();
     }
     // «▶ Політ» on the home screen and «Підключитися знову» in «Підсумок польоту»: the same start, the same rules.
+    // An outdated camera another station flew some minutes ago: it is asked first, onFlyNow comes with the answer.
     function startFlight(deviceId) {
         // The second click of a double click: the home page is still drawn for a moment (pageStack), the flight is open.
         if (connected)
             return;
         if (groupServer.flights[deviceId] || updater.updateRequired || !homePanel.canFly(deviceId))
+            return;
+        if (typeof cameraPrepare !== "undefined" && cameraPrepare && cameraPrepare.askFirst(deviceId))
             return;
         setupScreen.stop();
         w.connectDevice(deviceId);
@@ -498,24 +525,33 @@ ApplicationWindow {
         // A new station version downloads by itself, never in flight (owner 2026-12-10).
         if (typeof updater !== "undefined" && updater !== null && updater.setFlying) updater.setFlying(pcHoldActive)
     }
+    // What watches and writes a flight down and neither shows the picture nor steers: begun in the next turn of the loop, so
+    // the opening is two short stops of the screen's thread and the video starts sooner. Its end is never put off: the next
+    // flight may begin at once.
+    function watchFlight() {
+        starlinkDish.setActive(linkWatchActive);
+        windRuntime.setActive(linkWatchActive);
+        mapTiles.setActive(linkWatchActive);
+        // «Зв’язок» as a chain (owner, 2026-12-05): the PC's network is watched for the whole flight, not only while
+        // the window is open, so the «ПК» link and the bar can say when the PC's own Wi-Fi or cable is gone.
+        pcNetwork.setActive(linkWatchActive);
+    }
     onLinkWatchActiveChanged: {
         linkMonitor.setActive(linkWatchActive);
         if (typeof armBlock !== "undefined" && armBlock !== null) armBlock.setActive(linkWatchActive);
         linkDoctor.setActive(linkWatchActive);
         controllerActions.setActive(linkWatchActive);
-        starlinkDish.setActive(linkWatchActive);
+        if (!linkWatchActive) watchFlight();
+        // At once, before the video opens: what happens while it opens (its port is another program's) belongs to the journal.
+        // At the end written before the flight controller's link goes off.
         blackBox.setActive(linkWatchActive);
-        windRuntime.setActive(linkWatchActive);
-        mapTiles.setActive(linkWatchActive);
         fcLink.setActive(linkWatchActive);
-        // «Зв’язок» as a chain (owner, 2026-12-05): the PC's network is watched for the whole flight, not only while
-        // the window is open, so the «ПК» link and the bar can say when the PC's own Wi-Fi or cable is gone.
-        pcNetwork.setActive(linkWatchActive);
         udpCheck.setFlying(linkWatchActive);  // the real UDP test (SSH to the camera) only on the ground
         stationReach.setFlying(linkWatchActive);  // «Адреса станції»: the camera's test packet only on the ground
         if (linkWatchActive) {
             flightAlerts.resetSession();
             flightSummaryPopup.close();
+            Qt.callLater(watchFlight);
         } else {
             preflightCheck.stop();
             flightAlerts.endSession();  // no «Телеметрію втрачено» on the ground: the FC link stops with the flight
@@ -529,6 +565,14 @@ ApplicationWindow {
         function onResumeFlight(id) {
             if (!w.connected && !w.setupMode)
                 w.connectDevice(id);
+        }
+    }
+    Connections {
+        target: typeof cameraPrepare !== "undefined" ? cameraPrepare : null
+        ignoreUnknownSignals: true
+        function onFlyNow(id) {
+            if (!w.setupMode)
+                w.startFlight(id);
         }
     }
     Connections {

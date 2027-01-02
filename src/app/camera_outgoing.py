@@ -46,7 +46,38 @@ READ_COMMAND = f"if {OWN}; then {_READ_OWN}; fi; true"
 FOREIGN_CODE = 6  # another station's flight: its video is not touched (guard)
 PILOT_NOTE = "/tmp/uhagent.armed"  # the camera agent's own word, every second: at=<uptime s>, pilot=<station id>
 PILOT_FRESH_S = 5
+SESSION = "/tmp/uhagent.session"  # the running agent's settings (camera_agent_wire.SESSION)
 _ID = re.compile(r"[0-9a-f]{1,16}")
+
+# Who is the camera's pilot now and its station's name, for «Пристрої» (read-only; named lines only: the session file
+# holds the agent's key too).
+PILOT_COMMAND = (
+    f"echo now=$(cut -d. -f1 /proc/uptime); sed -n -e '/^at=/p' -e '/^armed=/p' -e '/^pilot=/p' {PILOT_NOTE} 2>/dev/null; "
+    f"sed -n -e 's/^id=/s_id=/p' -e 's/^name=/s_name=/p' -e 's/^owner=/s_owner=/p' -e 's/^owner_name=/s_owner_name=/p' "
+    f"{SESSION} 2>/dev/null"
+)
+
+
+def parse_pilot(text) -> dict:
+    """PILOT_COMMAND's answer → {'id', 'name' ('' = not told), 'armed'}; {} = nobody, an old note or an agent before
+    2.1.54."""
+    said = {}
+    for line in str(text or "").splitlines():
+        name, sep, value = line.strip().partition("=")
+        if sep:
+            said.setdefault(name, value.strip())
+    try:
+        age = int(said["now"]) - int(said["at"])
+    except (KeyError, ValueError):
+        return {}
+    pilot = said.get("pilot", "")
+    if not _ID.fullmatch(pilot) or not -1 <= age <= PILOT_FRESH_S:
+        return {}
+    name = next(
+        (said.get(n, "") for i, n in (("s_owner", "s_owner_name"), ("s_id", "s_name")) if said.get(i) == pilot), ""
+    )
+    name = "".join(c for c in name if c.isprintable())[:40]
+    return {"id": pilot, "name": name, "armed": said.get("armed") == "1"}
 
 
 def guard(me: str) -> str:

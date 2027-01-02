@@ -17,8 +17,10 @@ back and stable. Like every other reason it only holds the switch of a drone KNO
 
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
-from fc_switches import ARDU_ARM_US
+from fc_switches import ARDU_ARM_US, MODE_CHANNEL
 from number_utils import number_or_none as _number
 from preflight_check import problems as _preflight_problems
 
@@ -75,6 +77,12 @@ def main_entries(switches) -> list[dict]:
         return "PREARM" in names and not any(n.startswith("ARM") for n in names)
 
     return [s for s in switches or [] if isinstance(s, dict) and not only_prearm(s)]
+
+
+def mode_channel_named(switches) -> bool:
+    """An ArduPilot's list says where its flight modes are. An older camera's agent never asks a
+    rover or a boat for its MODE_CH, and the answer may be lost: then the mode channel would be compared by nobody."""
+    return any(MODE_CHANNEL in str(s.get("name")) for s in switches or [] if isinstance(s, dict))
 
 
 def _in(value, ranges) -> bool:
@@ -441,14 +449,30 @@ def drone_throttle(protocol, mine) -> int:
 
 
 REAL_US = 800  # a channel below it is no switch's place: 0 = nothing came
-MATCH_US = 100  # «the same»: within ~10 % of the 1000…2000 µs travel
-ARM_IS_OFF = (
-    "Тумблер ARM (канал {}) на вашому пульті вимкнено, а мотори увімкнені: увімкніть ARM, інакше дрон вимкне мотори в "
-    "повітрі."
-)
-ARM_NOT_SEEN = (
-    "Мотори увімкнені, а тумблер ARM у дрона читається вимкненим, і ця станція не бачила чому. Взяти дрон зараз — "
-    "ризик зупинити мотори в повітрі. Це можна буде зробити після посадки."
+MATCH_US = 100  # the throttle, and a switch nobody named, is «the same» within ~10 % of the travel
+NEAR_US = 25  # two radios' same place of a switch, a little over an edge between two places
+# ArduPilot's places of a switch: RC_Channel::read_3pos_switch, and read_6pos_switch for the flight modes.
+AUX_STEPS_US = (1200, 1801)
+MODE_STEPS_US = (1231, 1361, 1491, 1621, 1750)
+PX4_STEPS_US = (1107, 1282, 1457, 1632, 1807)  # PX4's six (rc_update.cpp, mode_slot) on a channel set to 1000…2000
+NO_SWITCH_US = (1480, 1520)  # a radio sends about 1500 on a channel it has no switch for
+SWITCH_ENDS_US = (988, 2012)  # where a real switch can be set; in the middle only some can
+SHORT_ENDS_US = (1200 + NEAR_US, 1800 - NEAR_US)  # a radio with short end points has its very ends about here
+
+
+class Ask(str):
+    """No refusal: what the station cannot know, told to the person, who takes the drone by one more press (camera_agent).
+    ``gap``: how far (µs) this radio's throttle is from the drone's last one, when it asks about that; else 0.
+    ``what``: what it asks about, without the numbers (the channels, what may happen): a pot or a read-back that trembles by
+    1 µs changes the words, and is the same question."""
+
+    gap = 0.0
+    what = frozenset()
+
+
+RC_HELD_S = 3.0  # no channels for longer: in the air nobody knows where the drone's switches stand now
+MSP_RC_HELD_S = (
+    8.0  # … a Betaflight / INAV is asked for them once in 3.5 s, and one answer may be lost (FIELD_STALE_SECONDS)
 )
 NAMED_AT_ONCE = 3  # switches named in one hint (the window is small)
 # «Disarmed» older than the channels by more than this is not the ground any more: the drone may have taken off since
@@ -463,15 +487,63 @@ def armed_now(armed, armed_at, channels_at):
     return armed
 
 
-def _switches_apart(mine, flying, targets) -> str:
-    """«ANGLE» (канал 6): у дрона 1900, у вас 1000; … of the ``targets`` ((channel, name), …) that differ ("" = none)."""
-    apart = [
-        f"«{name}» (канал {ch + 1}): у дрона {flying[ch]:.0f}, у вас {mine[ch]:.0f}"
-        for ch, name in targets
-        if 0 <= ch < min(len(mine), len(flying)) and abs(mine[ch] - flying[ch]) > MATCH_US
-    ]
-    more = f"; ще {len(apart) - NAMED_AT_ONCE}" if len(apart) > NAMED_AT_ONCE else ""
-    return "; ".join(apart[:NAMED_AT_ONCE]) + more
+def _six(value) -> int:
+    """Which of the flight modes' six places (RC_Channel::read_6pos_switch), 0-5."""
+    return sum(value >= us for us in MODE_STEPS_US)
+
+
+def _turns_on(value, ranges) -> set:
+    """The modes a Betaflight / INAV has on with its switch there (onUs); beyond its 900…2099 it takes the nearest."""
+    return {box for box, lo, hi in ranges if lo <= min(max(value, 900), 2099) < hi}
+
+
+def _same_place(a, b, item=None, kept=False, sure=False, far=MATCH_US) -> bool:
+    """The drone does the same with both values of the switch ``item`` of fcSwitches. A Betaflight / INAV that named its ARM
+    (``sure``): the same modes are on. An ArduPilot's function (``kept``): the same of its three places, of the flight modes'
+    six, or both where both stand on it; a slider (``slide``) also within ``far``. Nobody said what is there, or ARM may be
+    linked to it: the same by every one of those, and within ``far`` too, since an edge may be anywhere."""
+    item = item or {}
+    if min(a, b) < REAL_US:
+        return False
+    modes, arms = item.get("onUs") or [], item.get("armUs") or []
+    if _turns_on(a, modes) != _turns_on(b, modes) or _in(a, arms) != _in(b, arms):
+        return False
+    if modes and sure:
+        return True
+    named = kept and item
+    steps = () if named and not item.get("six") else MODE_STEPS_US
+    if not named or not steps or item.get("ground") or item.get("kind") == "arm":
+        steps = (*steps, *AUX_STEPS_US)
+    if not named:
+        steps = (*steps, *PX4_STEPS_US)
+    near = abs(a - b) <= NEAR_US or all((a >= us) == (b >= us) for us in steps)
+    return near and bool((named and not item.get("slide")) or abs(a - b) <= far)
+
+
+def _at(value, item=None) -> str:
+    """Where a switch stands, in words. Never «on» or «off»: an ArduPilot's switch may be reversed, and nobody says so."""
+    if value < REAL_US:
+        return "невідомо"
+    if (item or {}).get("six"):
+        return f"місце {1 + _six(value)} із 6"
+    return ("внизу", "посередині", "вгорі")[sum(value >= us for us in AUX_STEPS_US)]
+
+
+def unmoved(before, now) -> bool:
+    """No AUX switch was moved in between: a person's answer holds only so long (camera_agent)."""
+    a, b = list(before or [])[4:], list(now or [])[4:]
+    return len(a) == len(b) and all(abs(x - y) <= NEAR_US for x, y in zip(a, b))
+
+
+def _switches_apart(mine, flying, targets, items=None) -> str:
+    """«ANGLE» (канал 6): у дрона вгорі (1900), у вас внизу (1000); … of the ``targets`` ((channel, name), …)."""
+    rows = []
+    for ch, name in targets:
+        item = (items or {}).get(ch)
+        theirs, ours = (f"{_at(v, item)} ({v:.0f})" for v in (flying[ch], mine[ch]))
+        rows.append(f"«{name}» (канал {ch + 1}): у дрона {theirs}, у вас {ours}")
+    more = f"; ще {len(rows) - NAMED_AT_ONCE}" if len(rows) > NAMED_AT_ONCE else ""
+    return "; ".join(rows[:NAMED_AT_ONCE]) + more
 
 
 def _unnamed_arm(mine, flying, switches, whole, take) -> str:
@@ -493,24 +565,40 @@ def _unnamed_arm(mine, flying, switches, whole, take) -> str:
             "Дрон не каже, який тумблер вмикає мотори (ARM), і не показує своїх каналів. Зачекайте кілька секунд; "
             "якщо напис не зникне, передати цей дрон на землі не можна."
         )
+    if flying is None and not aux:
+        return ""
+    if flying is None and switches is not None:  # a low switch arms nothing there: the pilot's own way out
+        names = ", ".join(str(ch + 1) for ch in aux)
+        return (
+            "Дрон ще не назвав, що вмикають ваші тумблери "
+            f"на каналах {names}: вимкніть їх (має бути менше {ARDU_ARM_US[0]}). Або зачекайте даних."
+        )
     if flying is None:
-        return aux and "Немає даних польотника про канали дрона. Зачекайте даних." or ""
-    apart = _switches_apart(mine, flying, [(ch, "AUX") for ch in aux])
+        return (
+            "Немає даних польотника про канали дрона й про тумблер ARM. Зачекайте даних. Якщо напис не зникне за "
+            "хвилину, польотник їх не дає: передати цей дрон на землі не можна."
+        )
+    differ = [ch for ch in aux if ch < len(flying) and abs(mine[ch] - flying[ch]) > MATCH_US]
+    apart = _switches_apart(mine, flying, [(ch, "AUX") for ch in differ])
     if not apart:
         if not whole and any(ch >= len(flying) and mine[ch] >= ARDU_ARM_US[0] for ch in aux):
             return "Станція ще читає з дрона, який тумблер вмикає мотори (ARM). Зачекайте."  # a channel not read back
         return ""
+    # A two-position switch never stands in the middle (Betaflight's own 1500 with no radio) or at 0 (an ArduPilot's).
+    stuck = any(flying[ch] < REAL_US or 1300 < flying[ch] < 1700 for ch in differ)
     if listed:
+        more = " Якщо ваш тумблер так не стає, призначте в польотнику окремий тумблер для ARM." if stuck else ""
         return (
             "ARM у польотнику не має власного тумблера або прив’язаний ще й до іншого режиму. "
-            f"Поставте тумблери, як у дрона: {apart}."
+            f"Поставте тумблери, як у дрона: {apart}.{more}"
         )
+    more = " Якщо ваш тумблер так не стає, передати цей дрон на землі не можна." if stuck else ""
     if whole:
-        return f"Дрон не каже, який тумблер вмикає мотори (ARM). Поставте тумблери, як у дрона: {apart}."
-    again = "" if take else " Не встигли — хай пілот передасть дрон ще раз."
+        return f"Дрон не каже, який тумблер вмикає мотори (ARM). Поставте тумблери, як у дрона: {apart}.{more}"
+    again = "" if take else " Не встигли — хай пілот передасть ще раз."
     return (
         f"Станція ще читає з дрона, який тумблер вмикає мотори (ARM): зачекайте.{again} "
-        f"Або поставте тумблери, як у дрона: {apart}."
+        f"Або поставте тумблери, як у дрона: {apart}.{more}"
     )
 
 
@@ -527,6 +615,8 @@ def _ground_switch(mine, flying, switches) -> str:
         ch = int(item.get("channel", -1))
         if not item.get("ground") or item.get("kind") == "arm" or not 0 <= ch < len(mine):
             continue
+        if item.get("knob") == "only":
+            continue  # never a refusal: _ground_knob asks
         new, old = _place(mine[ch]), _place(flying[ch]) if ch < len(flying or []) else -1
         name = f"Тумблер «{item.get('name')}» (канал {ch + 1})"
         if old > 0 and new != old:
@@ -542,6 +632,24 @@ def _ground_switch(mine, flying, switches) -> str:
     return ""
 
 
+def _ground_knob(mine, flying, switches, take) -> str:
+    """The same for an engine's start that only ICE_START_CHAN tells of ("knob"): a radio without that switch holds its
+    channel where it is for ever, so a question and no refusal."""
+    for item in switches or []:
+        ch = int(item.get("channel", -1))
+        if item.get("knob") != "only" or not item.get("ground") or not 0 <= ch < len(mine):
+            continue
+        new, old = _place(mine[ch]), _place(flying[ch]) if ch < len(flying or []) else -1
+        if new != old and max(new, old) > 0:
+            ask = Ask(
+                f"«{item.get('name')}» (канал {ch + 1}): у вас {_at(mine[ch])} ({mine[ch]:.0f}). Двигун може запуститися, "
+                f"щойно ви візьмете дрон. Усе одно {'взяти' if take else 'прийняти'} — натисніть ще раз."
+            )
+            ask.what = frozenset({"engine", (ch, str(item.get("name") or ""))})
+            return ask
+    return ""
+
+
 def _low_since_armed(since, targets) -> bool:
     """This station saw the motors start and all the ``targets`` (ARM switches) low from before that until now."""
     low, high = (list((since or {}).get(k) or []) for k in ("low", "high"))
@@ -551,27 +659,186 @@ def _low_since_armed(since, targets) -> bool:
     )
 
 
-def _unnamed_apart(mine, flying, switches, take, kept, since) -> str:
-    """Motors on or not known, a part of the list only: an AUX not named yet may be the ARM switch (off = the motors stop
-    in the air) or a mode, so each must stand as the drone's ("" = they do). A channel without a value of the drone's
-    (beyond the read-back, or 0) was never given to it: nothing to compare. No ARM named and none of them read up: ARM
-    reads low (a failsafe's own value, or a start by the stick), and unless that start was seen (``since``, None = motors not
-    known on) that is the case of ARM_NOT_SEEN: wait for the names. An ArduPilot (``kept``) too old for RCn_OPTION never says
-    them, so the answer tells what is left then, and one AUX read up is enough to compare. Betaflight / INAV give the whole
-    list or a refusal (then ``whole``) within seconds: always wait. Never «switch ARM off» here."""
-    named = {int(s.get("channel", -1)) for s in switches or [] if isinstance(s, dict)}
-    aux = [ch for ch in range(4, min(len(mine), len(flying))) if ch not in named and flying[ch] >= REAL_US]
-    again = "" if take else " Не встигли — хай пілот передасть дрон ще раз."
-    wait = f"Станція ще читає з дрона, що вмикають ваші тумблери: зачекайте.{again}"
-    if not arm_switches(switches) and (not kept or all(flying[ch] < ARDU_ARM_US[0] for ch in aux)):
-        if not kept or not aux or not _low_since_armed(since, [(ch, [ARDU_ARM_US]) for ch in aux]):
-            return f"{wait} Якщо напис не зникає, дрон можна буде взяти після посадки."
-    apart = _switches_apart(mine, flying, [(ch, "AUX") for ch in aux])
-    if not apart:
-        return ""
-    raised = any(mine[ch] >= ARDU_ARM_US[0] > flying[ch] and mine[ch] - flying[ch] > MATCH_US for ch in aux)
-    keep = " А ввімкнений ARM лишіть увімкненим: тоді лише зачекайте." if raised else ""
-    return f"{wait} Або поставте їх, як у дрона: {apart}.{keep}"
+def stands(flying, last, count) -> list[float]:
+    """What an ArduPilot / PX4 holds on each of ``count`` channels. ArduPilot's switch ignores a value outside 800…2200 and keeps
+    its last place (RC_Channel::read_3pos_switch, read_6pos_switch → read_aux returns before debounce_completed), so what the
+    last pilot sent over IP still counts after it has ended. Without a receiver his values go on being shown as they were; with
+    one a channel it does not have reads 0: then ``last`` (rcHeld), the last real value this station saw. 0 = never seen."""
+    rows = [list(flying or []), list(last or [])]
+    return [next((v[ch] for v in rows if ch < len(v) and REAL_US < v[ch] < 2200), 0.0) for ch in range(count)]
+
+
+def _numbers(channels) -> str:
+    """Channels (0-based) as the person counts them: «канал 5», «канали 5, 7–16»; "" = none."""
+    runs: list[list[int]] = []
+    for ch in sorted(channels):
+        if runs and ch == runs[-1][1] + 1:
+            runs[-1][1] = ch
+        else:
+            runs.append([ch, ch])
+    text = ", ".join(f"{a + 1}" if a == b else f"{a + 1}–{b + 1}" for a, b in runs)
+    return text and f"канал{'' if text.isdigit() else 'и'} {text}"
+
+
+def _listed(channels, mine, seen, items) -> str:
+    """Each channel with what it is for, its place at the drone and here; alike ones together."""
+    rows: dict[tuple, list[int]] = {}
+    for ch in sorted(channels):
+        item = items.get(ch)
+        theirs, ours = _at(seen[ch], item), _at(mine[ch], item)
+        # «у дрона вгорі, у вас вгорі» would say nothing, and a slider is set by its value
+        exact = theirs == ours or (seen[ch] and (item or {}).get("slide"))
+        if exact and abs(seen[ch] - mine[ch]) > NEAR_US:
+            theirs, ours = f"{theirs} ({seen[ch]:.0f})", f"{ours} ({mine[ch]:.0f})"
+        rows.setdefault((str((item or {}).get("name") or ""), theirs, ours), []).append(ch)
+    return "; ".join(
+        (f"«{name}» ({_numbers(chs)})" if name else f"{_numbers(chs)} (для чого — невідомо)")
+        + f": у дрона {theirs}, у вас {ours}"
+        for (name, theirs, ours), chs in rows.items()
+    )
+
+
+def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle, whole, kept, arm_named, more) -> str:
+    """handover_why with the motors on or not known. «Прийняти»: a switch the drone is seen to hold in another place, or
+    anything not known = no (the pilot flies on); the place named is always the drone's, whatever the switch does. «Забрати»:
+    no while this radio's switch can be set as the drone holds it, whatever the function is called: no list of dangerous
+    ones, the next one would be missing there. Else it asks (Ask), a fall first: a drone nobody may take is the worst."""
+    seen = stands(flying, last if kept else None, len(mine))
+    shown = {int(s.get("channel", -1)): s for s in switches or [] if isinstance(s, dict)}
+    # A knob that only its own parameter tells of ("knob") is no switch: everything below goes as if nobody had named it, and
+    # where it stands apart it is a question, never a refusal. A radio without it holds its channel for ever, and nobody
+    # knows whether it turns anything (Copter from 4.6 has TUNE too, and it does nothing alone).
+    items = {ch: s for ch, s in shown.items() if s.get("knob") != "only"}
+    main = {ch: r for ch, r in arm_switches(main_entries(switches)) if ch < len(mine)}
+    watch = [
+        ch
+        for ch in range(4, len(mine))
+        if mine[ch] >= REAL_US  # else this radio gives nothing there: nothing changes
+        and (not arm_named or (items[ch].get("kind") in ("arm", "mode") if ch in items else not whole))
+    ]
+    # Where ARM is, or may be while nobody named it (an ArduPilot's named function is not it, a Betaflight's may be linked).
+    arms = list(main) or [ch for ch in watch if not arm_named and not (kept and ch in items)]
+    maybe = set(main) | {ch for ch in watch if not arm_named and not (kept and ch in items)}
+    ranges = {ch: main.get(ch, [ARDU_ARM_US]) for ch in maybe | set(arms)}
+    by_stick = kept and armed is True and _low_since_armed(more["since"], [(ch, ranges[ch]) for ch in arms])
+    # ARM reads low with the motors on and nobody saw why: a receiver's own low value, or a start by the stick.
+    unsure = set() if by_stick or any(_in(seen[ch], ranges[ch]) for ch in arms) else set(arms)
+
+    def same(ch, a, b, **far):
+        return _same_place(a, b, items.get(ch), kept, bool(arm_named), **far)
+
+    other = {ch for ch in watch if not same(ch, mine[ch], seen[ch])}  # or never seen: 0
+    if kept:  # the middle of an ArduPilot's ARM switch does nothing (do_aux_function_armdisarm), a reversed one's too
+        calm = range(AUX_STEPS_US[0], AUX_STEPS_US[1])
+        other -= {ch for ch in main if int(mine[ch]) in calm and not items[ch].get("six")}
+    apart = [ch for ch in watch if ch in other and ch not in unsure and seen[ch]]
+
+    def can_be_set(ch, surely=True):
+        """An end of the switch is the drone's place (for ARM: keeps it on or off), and ours does not stand there yet. Ours
+        past SHORT_ENDS_US may be that very end of a radio with short end points, for which a refusal would never end: then it
+        is not sure, and a question."""
+        ends = [end for end in SWITCH_ENDS_US if not same(ch, end, mine[ch])]
+        if surely:
+            short = (mine[ch] <= SHORT_ENDS_US[0], mine[ch] >= SHORT_ENDS_US[1])
+            ends = [end for end, there in zip(SWITCH_ENDS_US, short) if end in ends and not there]
+        if ch in main:
+            return any(_in(end, main[ch]) == _in(seen[ch], main[ch]) for end in ends)
+        return any(same(ch, end, seen[ch], far=math.inf) for end in ends)
+
+    # About 1500: this radio plainly has no such switch, or it stands in the middle. Not for ARM: that stops the motors.
+    absent = [ch for ch in apart if ch not in main and NO_SWITCH_US[0] <= mine[ch] <= NO_SWITCH_US[1]]
+    refused = [ch for ch in apart if not take or (ch not in absent and can_be_set(ch))]
+    if refused:
+        names = [(ch, str((items.get(ch) or {}).get("name") or "AUX")) for ch in refused]
+        return f"Поставте тумблери так, як їх тримає дрон: {_switches_apart(mine, seen, names, items)}."
+    if more["grounded"]:
+        up = [ch for ch in maybe if _in(mine[ch], ranges[ch])]
+        starts = [ch for ch in maybe if (ch in up if ch in main else ch in other and (ch in up or whole or not kept))]
+        if starts:
+            return (
+                "Щойно мотори були вимкнені, а свіжих даних немає: ваш ARM може їх запустити. Зачекайте (до хвилини) "
+                f"або поставте тумблер, як у дрона: {_listed(starts, mine, seen, items)}."
+            )
+    unknown = unsure | {ch for ch in watch if not seen[ch]}
+    if (take and (armed is None or not (main or arm_named))) or not (whole or kept):
+        unknown |= set(arms)
+    # A knob the controller does not name (fcUnnamed): a gain would jump. «Прийняти» says nothing of it: as a refusal it would
+    # never end for a radio without that knob.
+    knobs = {ch for ch in more["unnamed"] or () if take and ch < len(mine) and ch not in shown}
+    knobs = {ch for ch in knobs if mine[ch] >= REAL_US and seen[ch] and abs(mine[ch] - seen[ch]) > MATCH_US}
+    unknown |= knobs
+    turned = {ch for ch, s in shown.items() if s.get("knob") and 4 <= ch < len(mine) and ch not in apart}
+    turned = {ch for ch in turned - unknown if mine[ch] >= REAL_US and abs(mine[ch] - seen[ch]) > MATCH_US}
+    say = [] if any(seen) else ["Немає даних польотника про канали дрона."]
+    what = set() if any(seen) else {"no channels"}  # Ask.what
+    jump = False
+    gas = (more["held"] or not take or more["last_gas"]) and throttle < len(mine) and drone_throttle < len(seen)
+    if gas and any(seen):
+        if not seen[drone_throttle]:
+            say.append("Станція не бачить, який газ у дрона.")
+            what.add("throttle not seen")
+        elif abs(mine[throttle] - seen[drone_throttle]) > MATCH_US:
+            than = "більше" if mine[throttle] > seen[drone_throttle] else "менше"
+            then = "забирайте керування" if take else "«Прийняти»"
+            if more["held"] or not take:
+                return f"Газ на вашому пульті {than}, ніж у дрона: виставте його так само (±10 %), тоді {then}."
+            # Nobody steers, and it may still fly on that throttle: a question, for matching it may take too long, and a plane
+            # has cut it already (control_failsafe) though it goes on showing it.
+            jump = True
+            what.add(("throttle", than))
+            was = f"{seen[drone_throttle]:.0f}"
+            say.append(f"Газ у вас {than}, ніж останній у дрона ({was}): краще спершу виставте такий самий.")
+    if not unknown and not apart and not say:
+        if not turned:
+            return ""
+        if not take:
+            ask = Ask(
+                f"{_listed(turned, mine, seen, shown)}. Щойно приймете, діятиме ваше положення: налаштування або двигун "
+                "дрона можуть змінитися. Усе одно прийняти — натисніть ще раз."
+            )
+            ask.what = frozenset({(ch, str(shown[ch].get("name") or "")) for ch in turned})
+            return ask
+    if not whole and more["reading"]:
+        return "Станція ще читає з дрона, що вмикають ваші тумблери: зачекайте кілька секунд."
+    if armed is None:
+        say.append("Немає даних польотника: не видно, чи увімкнені мотори.")
+        what.add("armed not known")
+    if take:
+        apart = sorted({*apart, *(ch for ch in turned if seen[ch])})
+        unknown |= {ch for ch in turned if not seen[ch]}
+    if apart:
+        say.append(f"Тумблери стоять не так, як у дрона, а діятимуть ваші: {_listed(apart, mine, seen, shown)}.")
+    if unknown:
+        say.append(f"Станція не знає всього про тумблери: {_listed(unknown, mine, seen, shown)}.")
+    asked = unknown | set(apart)
+    what |= {(ch, str((shown.get(ch) or {}).get("name") or "")) for ch in asked}
+    plain = {ch for ch, item in items.items() if item.get("six") and item["kind"] == "mode" and not item.get("ground")}
+    only_mode = asked and asked <= plain and not jump  # the flight modes' channel with no other function on it
+    if take and not only_mode:
+        say.insert(0, "Мотори можуть зупинитися, і дрон упаде.")
+        what.add("fall")
+        if asked & maybe:
+            what.add("start")
+            say.append("Якщо дрон стоїть на землі, мотори можуть запуститися.")
+    elif asked & maybe:
+        say.append(
+            "Якщо дрон летить, а ваш ARM стоїть не там, мотори зупиняться і він упаде; якщо дрон стоїть, мотори запустяться."
+        )
+    six = next((ch for ch in asked if (items.get(ch) or {}).get("six")), None)
+    if more["mode"] and asked - set(main) - knobs - turned:
+        what.add(("mode", more["mode"]))
+        say.append(
+            f"Зараз режим {more['mode']}: дрон може перейти на режим вашого тумблера"
+            + (f" ({_at(mine[six], items[six])})." if six is not None else ".")
+        )
+    if not take:
+        return " ".join(say) + " Поки що дрон лишається в пілота."
+    if knobs or turned or any(can_be_set(ch, surely=False) or (items.get(ch) or {}).get("slide") for ch in apart):
+        say.append("Якщо ваш тумблер може стати так, спершу поставте його, як у дрона.")
+    ask = Ask(" ".join(say) + " Усе одно взяти дрон — натисніть ще раз.")
+    ask.gap = abs(mine[throttle] - seen[drone_throttle]) if jump else 0.0
+    ask.what = frozenset(what)
+    return ask
 
 
 def handover_why(
@@ -587,6 +854,13 @@ def handover_why(
     arm_named=None,
     since=None,
     held=False,
+    received=None,
+    last=None,
+    grounded=False,
+    reading=False,
+    mode=None,
+    last_gas=False,
+    unnamed=None,
 ) -> str:
     """Why this station's radio must not take the drone now ("" = it may). Audit 2.1.26 A1: the new pilot's ARM switch,
     flight-mode switches and throttle must be where the drone flies on, else the first frame disarms it in the air (ARM
@@ -594,95 +868,54 @@ def handover_why(
     read-back, rcChannels), ``armed``: its arm state (None = not known: treated as maybe flying). ``take``: «Забрати
     керування» after the pilot fell silent — the drone is in its failsafe then (throttle there is the failsafe's), so
     the throttle is not compared, unless the agent still gives the drone the old pilot's channels (``held``: «Тримати»
-    may be longer than the silence): then it would jump. On a drone KNOWN disarmed only the ARM switch counts, and it
+    may be longer than the silence): then it would jump. ``last_gas``: an ArduPilot with no receiver that may not be in its
+    failsafe: with FS_THR_ENABLE 0 a copter and a rover fly on with the pilot's last throttle, which RC_CHANNELS goes on
+    showing (RC_Channels::read_input returns before it touches anything), so another one is a question. Or a Betaflight
+    before 2026.6.1 with MSP OVERRIDE (rx/msp_override.c gives the last MSP value whatever its age).
+    ``unnamed`` (fcUnnamed): an ArduPilot's channels that may be a tuning knob without a name; far apart = a question.
+    On a drone KNOWN disarmed only the ARM switch counts, and it
     must be off: a flight mode does nothing while the motors are off, and with no pilot's radio the read-back is nobody's switch but the
     controller's own value (Betaflight / INAV: 1500 on every AUX, ArduPilot: 0), which a two-position switch never meets
     (two PCs, 2026-12-31). ``whole``: the controller named all its switches (fcSwitchesKnown); until then, or when it
     never names them, any AUX not named may be ARM: _unnamed_arm, in the
-    air _unnamed_apart. ``arm_named`` (fcArmNamed): every switch that arms is in the list; a whole list alone does not say so
+    air _air_why. ``arm_named`` (fcArmNamed): every switch that arms is in the list; a whole list alone does not say so
     (Betaflight's linked ARM). ``throttle`` / ``drone_throttle``: the throttle's channel on this radio and in the
-    controller's read-back (drone_throttle()). ``kept``: an ArduPilot, ``since``: its rcSinceArmed. The answers
+    controller's read-back (drone_throttle()). ``kept``: an ArduPilot, ``since``: its rcSinceArmed.
+    ``received``: how many channels its own receiver gives (rcReceived): on the ground only those are its switches, what the
+    last pilot sent over IP is not; in the air every channel of this radio counts (stands(), ``last``: its rcHeld).
+    ``grounded``: not known now, but «disarmed» was its last word, under a minute ago; ``reading``: the names are still
+    awaited; ``mode``: the flight mode now. «Забрати» in the air may answer with an Ask: taken by one more press; «Прийняти»
+    only about a knob its own parameter tells of (fc_switches.KNOB_PARAMS). The answers
     as one table: docs/notes/control-fc.md, «WHO MAY TAKE THE DRONE», every row is played in test_handover_table.py."""
     drone_throttle = throttle if drone_throttle is None else drone_throttle
     mine = [float(v) for v in list(mine or [])]
     flying = [float(v) for v in list(flying or [])] or None
-    maybe_flying = armed is not False
     if not mine:
         return "Пульт не дає каналів: увімкніть його й перевірте підключення."
-    if flying is None and maybe_flying:
-        return "Немає даних польотника про канали дрона: передавати керування наосліп небезпечно. Зачекайте даних."
     arms = [(ch, r) for ch, r in arm_switches(switches) if ch < len(mine)]
-    main = [(ch, r) for ch, r in arm_switches(main_entries(switches)) if ch < len(mine)]
     if arm_named is None:
-        arm_named = bool(main) and whole
-    read_off = maybe_flying and main and not any(ch < len(flying) and _in(flying[ch], r) for ch, r in main)
-    # An ArduPilot with the motors on and its ARM switch read low. Armed by the stick: the new switch must be low too, a raised
-    # one is a switch-on the moment the motors stop. Armed by the switch, and the low value is a receiver's own: a low one is a
-    # switch-off in the air. Only who saw it from the start knows which.
-    by_stick = kept and armed is True and _low_since_armed(since, main)
-    if read_off and kept and armed is True and not by_stick:
-        return ARM_NOT_SEEN
-    if read_off and not by_stick:
-        # The motors may run and the read-back shows no ARM switch on: a controller in its failsafe may show its own low
-        # value. Never «switch ARM off» here: that would stop them in the air.
-        if armed is None:
-            return "Немає даних польотника: не видно, чи увімкнені мотори. Зачекайте даних."
-        if not any(_in(mine[ch], r) for ch, r in main):
-            return ARM_IS_OFF.format(main[0][0] + 1)
-        arms = []
-    for ch, ranges in arms:
-        on = _in(mine[ch], ranges)
-        if armed is False:
-            should = (
-                False  # whatever is read back: after a lost link Betaflight keeps the last pilot's ARM switch there
-            )
-        elif ch < len(flying):
-            should = _in(flying[ch], ranges)
-        else:
-            continue  # beyond what the controller reads back; its ARM switch that is on was seen above
-        if on and not should and armed is not False:
-            return f"Тумблер на каналі {ch + 1} на вашому пульті увімкнено, а у дрона ні: вимкніть його."
-        if on and not should:
+        arm_named = bool(arm_switches(main_entries(switches))) and whole
+    if armed is not False:
+        more = {"since": since, "held": held, "grounded": grounded, "reading": reading, "mode": mode}
+        more |= {"last_gas": last_gas, "unnamed": unnamed}
+        rest = (throttle, drone_throttle, whole, kept, arm_named, more)
+        return _air_why(mine, flying, last, switches, armed, take, *rest)
+    if (
+        received is not None and flying and (received or take)
+    ):  # a live pilot's own values are his switches («Прийняти»)
+        flying = flying[:received] or None
+    for (
+        ch,
+        ranges,
+    ) in arms:  # low, whatever is read back: after a lost link Betaflight keeps the last pilot's ARM switch there
+        if _in(mine[ch], ranges):
             return f"Тумблер ARM (канал {ch + 1}) на вашому пульті увімкнено, а мотори вимкнені: вимкніть його."
-        if should and not on:
-            return ARM_IS_OFF.format(ch + 1)
-    if not maybe_flying:
-        why = _ground_switch(mine, flying, switches)
-        if not why and not arm_named:
-            why = _unnamed_arm(mine, flying, switches, whole, take)
-        if not why and not kept and throttle < len(mine) and mine[throttle] >= THROTTLE_LOW_US:
-            # INAV's fixed_wing_auto_arm (with MOTORSTOP) arms by the throttle alone, no switch needed; not read, so asked of all.
-            why = f"Опустіть газ на пульті (у вас {mine[throttle]:.0f}): деякі дрони вмикають мотори самим газом."
-        return why
-    aux = [(ch, "AUX") for ch in range(4, min(len(mine), len(flying)))]
-    if whole and switches and not arm_named:
-        # ARM may follow any mode, also one that is no flight mode: every AUX but the ARM switch looked at above.
-        names = {int(s.get("channel", -1)): str(s.get("name") or "AUX") for s in switches if isinstance(s, dict)}
-        modes = [(ch, names.get(ch, name)) for ch, name in aux if ch not in {c for c, _ in main}]
-    elif arms or switches or not whole:
-        modes = [
-            (int(s.get("channel", -1)), str(s.get("name") or "режим"))
-            for s in switches or []
-            if isinstance(s, dict) and s.get("kind") == "mode"
-        ]
-    else:
-        # The controller's switches are not known: every AUX channel is compared (any may be ARM or a mode).
-        modes = aux
-    # A flight mode on the ARM switch itself: «on» has more than one place. ARM read low is a failsafe's own value or a
-    # start by the stick: judged above, nothing to compare with.
-    skip = {ch for ch, r in main if ch < len(flying) and not _in(flying[ch], r)} | {ch for ch, _ in modes}
-    shared = [s for s in switches or [] if isinstance(s, dict) and s.get("modeToo") and s["channel"] not in skip]
-    modes = modes + [(s["channel"], str(s.get("name") or "ARM")) for s in shared]
-    apart = _switches_apart(mine, flying, modes)
-    if apart:
-        return f"Тумблери стоять не так, як у дрона: {apart}. Перемикайте, доки цей напис не зникне."
-    if not whole:
-        unnamed = _unnamed_apart(mine, flying, switches, take, kept, since if armed is True else None)
-        if unnamed:
-            return unnamed
-    if (held or not take) and throttle < len(mine) and drone_throttle < len(flying):
-        if abs(mine[throttle] - flying[drone_throttle]) > MATCH_US:
-            more = "більше" if mine[throttle] > flying[drone_throttle] else "менше"
-            then = "забирайте керування" if take else "«Прийняти»"
-            return f"Газ на вашому пульті {more}, ніж у дрона: виставте його так само (±10 %), тоді {then}."
-    return ""
+    why = _ground_switch(mine, flying, switches)
+    if not why and not arm_named:
+        # The option of a knob's channel may be the very one that was not read: ARM.
+        named = switches and [s for s in switches if s.get("knob") != "only"]
+        why = _unnamed_arm(mine, flying, named, whole, take)
+    if not why and not kept and throttle < len(mine) and mine[throttle] >= THROTTLE_LOW_US:
+        # INAV's fixed_wing_auto_arm (with MOTORSTOP) arms by the throttle alone, no switch needed; not read, so asked of all.
+        why = f"Опустіть газ на пульті (у вас {mine[throttle]:.0f}): деякі дрони вмикають мотори самим газом."
+    return why or _ground_knob(mine, flying, switches, take)

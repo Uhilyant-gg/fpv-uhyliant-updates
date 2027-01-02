@@ -182,3 +182,37 @@ def test_a_restart_ordered_when_the_controls_were_already_lost_turns_calm_too():
     restart[0] = True
     notice.tick()
     assert notice.message["level"] == "info"
+
+
+def test_a_drone_that_listens_again_is_recorded_once():
+    """Bench 2.1.54: the black box had the start of «Дрон не слухає пульт», not its end."""
+    agent, now, events, black = Agent(), [0.0], [], []
+    agent.off, agent.takes = {}, None
+    agent.control_off = lambda: agent.off
+    notice = ControlNotice(
+        agent,
+        lambda: "",
+        record=lambda level, text: events.append((level, text)),
+        black_box=lambda text, level: black.append(text),
+        clock=lambda: now[0],
+        timer=False,
+    )
+    agent.health = ("ok", "")
+    notice.tick()
+    agent.off, agent.takes = {"key": "takes", "level": "bad", "text": "Дрон не слухає пульт"}, False
+    notice.tick()
+    agent.off, agent.takes = {}, None  # the camera was silent: nothing is known, nothing is said
+    notice.tick()
+    assert "Дрон знову слухає пульт" not in black
+    agent.takes = True
+    notice.tick()
+    notice.tick()
+    assert events.count(("info", "Дрон знову слухає пульт")) == black.count("Дрон знову слухає пульт") == 1
+    # The controls switched off in between: the next flight says nothing of the last one.
+    agent.off, agent.takes = {"key": "takes", "level": "bad", "text": "Дрон не слухає пульт"}, False
+    notice.tick()
+    agent.off, agent.takes, agent.health = {}, None, ("off", "")
+    notice.tick()
+    agent.takes, agent.health = True, ("ok", "")
+    notice.tick()
+    assert black.count("Дрон знову слухає пульт") == 1

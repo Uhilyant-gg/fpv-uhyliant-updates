@@ -42,11 +42,12 @@ HEAD = 80
 
 class DiskFile:
     """What FFmpeg writes a record into. The file is made with the first bytes; ``problem`` is '' or why the disk would
-    not take them ('disk-full', 'disk')."""
+    not take them ('disk-full', 'disk'). A file that is there already is never written over, whatever was known of the name
+    before: the next free name is taken and ``path`` says it."""
 
     def __init__(self, path, opener=None, sync=os.fsync, clock=time.monotonic, waiting_max=WAITING_MAX):
         self.path = Path(path)
-        self._opener = opener or (lambda p: open(p, "wb", buffering=0))
+        self._opener = opener or (lambda p: open(p, "xb", buffering=0))
         self._sync, self._clock, self._max = sync, clock, waiting_max
         self._ready = threading.Condition()
         self._jobs = deque()
@@ -107,10 +108,19 @@ class DiskFile:
         return self._settled.wait(wait_s) if wait_s is not None else self._settled.is_set()
 
     # --- the disk's thread ---
+    def _create(self):
+        first = self.path
+        for number in range(2, 1000):
+            try:
+                return self._opener(self.path)
+            except FileExistsError:
+                self.path = first.with_name(f"{first.stem}_{number}{first.suffix}")
+        raise OSError(errno.EEXIST, "no free name")
+
     def _work(self):
         file = None
         try:
-            file = self._opener(self.path)
+            file = self._create()
             last, dirty = self._clock(), False
             while True:
                 with self._ready:
@@ -163,7 +173,10 @@ def _head(path) -> bytes:
 
 def is_unfinished(path) -> bool:
     """Written by this writer and never closed: the kept place of the big ``mdat`` box still says ``free``."""
-    head = _head(path)
+    return _never_closed(_head(path))
+
+
+def _never_closed(head: bytes) -> bool:
     if len(head) < 48 or head[4:8] != b"ftyp":
         return False
     at = int.from_bytes(head[:4], "big")
@@ -271,9 +284,12 @@ def _state(path):
 def mend(path, cancel=lambda: False, deadline=None, clock=time.monotonic, free=None, av=None):
     """The cut file becomes an ordinary MP4 of the same name. Returns (status, frames): 'done', 'whole' (nothing to do),
     'empty' (no picture in it), 'cancelled', 'timeout', 'no-space', 'failed', 'busy' (another station writes it, or did
-    while it was copied): the file stays as it was."""
+    while it was copied): the file stays as it was. Raises OSError for a file that cannot be read: a disk that was pulled
+    out says nothing of it."""
     path = Path(path)
-    if not is_unfinished(path):
+    with open(path, "rb") as file:
+        head = file.read(HEAD)
+    if not _never_closed(head):
         return "whole", 0
     if av is None:
         import av  # noqa: PLC0415

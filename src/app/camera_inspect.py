@@ -13,6 +13,7 @@ import re
 import time
 
 import camera_outgoing
+import camera_sensor
 import camera_setup as cs
 
 READ_ONLY_COMMANDS = {
@@ -26,9 +27,10 @@ READ_ONLY_COMMANDS = {
     # U-Boot's «soc» first: on the official firmware 2026-12 ``ipcinfo --chip-name`` names only the family
     # («ssc33x» on the owner's SSC30KQ, 2026-12-07), which no firmware is pinned for.
     "chip": "fw_printenv -n soc 2>/dev/null | grep . || ipcinfo --chip-name",
-    # The sensor from U-Boot only, NEVER `ipcinfo --short-sensor`: it probes the sensor itself (/dev/mem + I2C) while
-    # Waybeam drives it; on the real SSC30KQ it ran 5-10 s, failed and the camera hung (2026-12-08 21:58, 12-09 17:18).
-    "sensor": "fw_printenv -n sensor 2>/dev/null",
+    # The sensor by its running driver and U-Boot's setting, NEVER `ipcinfo --short-sensor`: it probes the sensor itself
+    # (/dev/mem + I2C) while Waybeam drives it; on the real SSC30KQ it ran 5-10 s, failed and the camera hung
+    # (2026-12-08 21:58, 12-09 17:18).
+    "sensor": camera_sensor.COMMAND,
     # The IR-cut filter's two pins: Uhiles v0.2.8 knows them (uhircut: U-Boot uh_ircut or the board's own; there is
     # no majestic to read nightMode from). camera_agent passes them to the agent.
     "ircut": "uhircut",
@@ -153,7 +155,7 @@ def read_facts(session, wall=time.time) -> dict:
     facts.update(parse_release(run("release")))
     facts["ircutPins"] = parse_ircut(run("ircut"))
     facts["platform"] = parse_token(run("chip"))
-    facts["sensor"] = parse_token(run("sensor"))
+    facts["sensor"] = camera_sensor.of(run("sensor"))
     # "" = the camera sends to nobody (no «outgoing:» section: it forgot at power-off).
     facts["push"] = camera_outgoing.parse(run("outgoing"))["target"]
     facts.update(parse_wg(run("wg"), wall()))
@@ -174,6 +176,9 @@ def inspect_camera(host: str, credentials, shell) -> dict:
         return {"state": "read", **read_facts(session)}
 
     return cs.with_camera(host, credentials, shell, action)
+
+
+OPEN_WAIT_S = 3.0
 
 
 class InspectorPool:
@@ -232,8 +237,35 @@ class InspectorPool:
             return {"state": "read", **facts}
         return {"state": last, "message": cs.MESSAGES[last]}
 
-    def _close(self, host: str):
+    def through_open(self, host: str, work):
+        """``work(session)`` in the session open to this camera; None: there is none, or it did not answer in
+        OPEN_WAIT_S (the link broke: paramiko alone would wait for an hour), and it is closed then."""
+        import threading
+
         with self._lock:
+            session = self._sessions.get(host)
+        if session is None:
+            return None
+        said = []
+
+        def run():
+            try:
+                said.append(work(session))
+            except Exception:  # noqa: BLE001 - a dead session: the caller logs in
+                pass
+
+        thread = threading.Thread(target=run, name="camera-question", daemon=True)
+        thread.start()
+        thread.join(OPEN_WAIT_S)
+        if not said:
+            self._close(host, session)
+            return None
+        return said[0]
+
+    def _close(self, host: str, only=None):
+        with self._lock:
+            if only is not None and self._sessions.get(host) is not only:
+                return  # opened anew meanwhile
             session = self._sessions.pop(host, None)
         if session is not None:
             try:

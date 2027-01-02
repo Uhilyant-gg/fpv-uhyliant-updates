@@ -56,6 +56,7 @@ import camera_pace
 import own_firmware
 import station_ssh_key
 import flash_mark
+import who_flies
 import wireguard_hub
 from camera_touch import CameraTouch
 
@@ -82,6 +83,11 @@ TEXT = {
     "failed": "Не вдалося підготувати камеру. Спробую ще раз за хвилину.",
     "no-video": "Камера не віддає відео. Спробую ще раз за хвилину.",
     "no-access": "Не вдалося увійти на камеру: пароль не заводський (її підготувала інша станція або її видалено з архіву). Знаєте її пароль — натисніть «Ввести пароль» під камерою на головному екрані; ні — перепрошийте її: «Пристрої» → «Прошити через адаптер».",
+    "no-key": "Windows не відкриває сховище паролів, де лежить ключ станції до камер. Спробую ще раз сама. Прошивати "
+    "камеру не треба.",
+    "key-lost": "Ключ станції до цієї камери зник зі сховища паролів Windows. Увійдіть в «Акаунт», у якому ця камера "
+    "була: ключ повернеться сам. Якщо акаунта не було, інакше цей ключ не повернути: лишається прошити камеру, «Пристрої» → "
+    "«Прошити через адаптер».",
     "archived-other": "На цій адресі відповідає камера з архіву. Перевірте, яка камера тут увімкнена.",
     "needs-flash": "Камеру треба прошити цією станцією",
     # A newer Uhiles than this station knows (firmware_pin.newer_for): our firmware, nothing to flash; {label} = «Uhiles vX».
@@ -93,12 +99,14 @@ TEXT = {
     "flown": "На цій камері зараз летять: підготую її після посадки.",
     "elsewhere": "Камера не відповідає на своїй адресі (там інший пристрій або нікого): шукаю її.",
 }
+KEY_TROUBLES = ("no-key", "key-lost")  # the camera is fine, the station has no key to it
 # The camera itself refused new settings (camera_pass.REFUSED): what the pilot reads in «Обладнання».
 REFUSAL = {
     "armed": "На цій камері зараз летять: нові налаштування запишу після посадки.",
     "busy": "Камера саме оновлює прошивку: нові налаштування запишу після цього.",
     "full": "На камері немає вільного місця: нові налаштування не записано, діють старі.",
     "key-stays": "Камера не змогла забрати старий ключ: список станцій не змінено, спробую ще раз.",
+    "other": "Цю камеру приєднав до хмари інший акаунт: його пропуск на камері станція не змінює.",
 }
 
 
@@ -131,6 +139,7 @@ def _private(host) -> bool:
 class CameraPreparation(QObject):
     changed = Signal()
     _finished = Signal(str, "QVariantMap")
+    flyNow = Signal(str)  # «▶» was pressed and waited for the camera's word who flies (askFirst): open the flight now
     _reached = Signal(str)  # the camera answered: only now is it said to be prepared
     _rechecked = Signal(str, str)
     _stamped = Signal(str, "QVariantMap")
@@ -215,11 +224,32 @@ class CameraPreparation(QObject):
         # waits for it), flying(device id) = its flight screen is open (then nothing here touches it).
         self._presence, self._flying = presence, flying
         self._online = set()  # device ids online at the last look
+        # camera_agent.leave_alone: another station flies it, or the group has not said yet who does (after the start).
+        # It may ask the camera (a login): only right before a login. The two after it read memory alone: another station
+        # flies it (or the group has not said yet) / the camera is being asked, for some seconds.
+        self.leave_alone = lambda device_id: False
+        self.flown_by_other = lambda device_id: self.leave_alone(device_id)
+        self.flown_unsure = lambda device_id: False  # ... only a guess yet (camera_add: the flash waits for the word)
+        self.being_asked = lambda device_id: False
+        # camera_agent.flown_word ("fresh" / "old" / "") and ask_who_flies: what a camera itself says about a flight of
+        # another station, and the question a person's «▶» asks again when that word is old (askFirst).
+        self.flown_word = lambda device_id: ""
+        self.ask_who_flies = lambda device_id: False
+        self._told_flown = set()  # the last word of these cameras was «flown»
+        self._pressed = {}  # device id -> the press of «▶» that waits for the word
+        self._opening = ""  # ... and has just got it
+        self._free_timer = QTimer(self)
+        self._free_timer.setInterval(1000)
+        self._free_timer.timeout.connect(self._look_if_free)
+        self._waiting = set()  # cameras left alone at the last check: checked within a second once they are free
+        self._later = set()  # prepared cameras whose check waits for that: due as soon as they are free
         self._await = {}  # device id -> since when it is online and not checked
         self._answered = {}  # device id -> when a check last got a real answer from it
         self._gone = {}  # device id -> when it was last seen going away
         self._run_async = run_async
         self._busy = ""
+        self._key_notes = {}  # device id -> KEY_TROUBLES: why the last login to it failed (written in a thread)
+        self._marked_by = {}  # device id -> whose mark it had before «Підготувати ще раз» took its note away
         self._states = {}  # device id -> "working" / "failed" / "no-access"
         self._next = {}  # device id -> not before (after a failure)
         self._finished.connect(self._done)
@@ -257,7 +287,8 @@ class CameraPreparation(QObject):
         """What «Підготовка камери» put on this camera (for «Обладнання»)."""
         item = next((x for x in self._devices.items if x.get("id") == device_id), {})
         prepared = dict((item.get("openipcIdentity") or {}).get("prepared") or {})
-        note = self._refusals.get(str(device_id or ""), "")
+        device_id = str(device_id or "")
+        note = TEXT.get(self._key_notes.get(device_id)) or self._refusals.get(device_id, "")
         return dict(prepared, note=note) if note else prepared
 
     @Slot(str, result="QVariantMap")
@@ -286,8 +317,20 @@ class CameraPreparation(QObject):
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
         if item is None or not _private(self._host(item)):
             return {}
-        if self._states.get(device_id) == "flown" or self._touch.why(device_id) == "flying":
+        if self._touch.why(device_id) == "flying":
             return {}  # another station flies it: it cannot be checked now, and this one may only watch
+        update = self._updates.get(device_id)
+        if update and device_id not in self._driven:
+            # ... one outside the group: an outdated camera may be watched too, and taken over when its pilot is gone.
+            word = self.flown_word(device_id)
+            if device_id in self._pressed:
+                return {"state": "waiting", "text": TEXT["checking"], "problem": False, "update": dict(update)}
+            if word == "fresh":
+                return {"update": dict(update)}
+            if word or device_id in self._told_flown:
+                return {"ask": True, "update": dict(update)}  # «▶» can be pressed, and asks the camera first
+        if self._states.get(device_id) == "flown":
+            return {}
         trial = self.copies.blockFor(device_id) if self.copies is not None else {}
         if trial:
             return trial
@@ -300,7 +343,6 @@ class CameraPreparation(QObject):
             # Switched off (nothing answers at its address): the card says «Не в мережі», nothing about preparing
             # (owner, 2026-12-09, after 2.1.0: «Не вдалося підготувати камеру» under a camera that was off).
             return {}
-        update = self._updates.get(device_id)
         if update and device_id not in self._driven:
             failed = self.copies.failedFor(device_id, update.get("to", "")) if self.copies is not None else ""
             if failed:
@@ -325,6 +367,53 @@ class CameraPreparation(QObject):
             out["text"] = TEXT["needs-flash"]
         return out
 
+    @Slot(str, result=bool)
+    def askFirst(self, device_id):
+        """«▶» on a camera whose «another station flies it» is old: the camera is asked again, WAIT_S at most. → the
+        flight waits; ``flyNow`` opens it, unless the drone has landed (then the update comes first, as ever)."""
+        device_id = str(device_id or "")
+        if device_id in self._pressed:
+            return True
+        if device_id == self._opening or not self.blockFor(device_id).get("ask"):
+            return False
+        press = self._pressed[device_id] = object()
+        QTimer.singleShot(int(who_flies.WAIT_S * 1000), self, lambda: self._end_press(device_id, press))
+        self.changed.emit()
+        if not self.ask_who_flies(device_id):
+            self._end_press(device_id)
+        return True
+
+    def flyer_told(self, device_id):
+        """The login that asked who flies this camera is over (camera_agent)."""
+        if self.flown_word(device_id):
+            self._told_flown.add(device_id)
+        elif self.being_asked(device_id):
+            return  # no answer yet: asked again in some seconds
+        else:
+            self._landed(device_id)
+        self._end_press(device_id)
+        self.changed.emit()
+
+    def _landed(self, device_id):
+        if device_id in self._told_flown:
+            self._told_flown.discard(device_id)
+            if self._states.get(device_id) == "flown" and device_id in self._updates:
+                self._states[device_id] = "needs-flash"
+
+    def _end_press(self, device_id, press=None):
+        if device_id not in self._pressed or press not in (None, self._pressed[device_id]):
+            return
+        del self._pressed[device_id]
+        if not self.flown_word(device_id):
+            self._landed(device_id)
+        self.changed.emit()
+        if not self.blockFor(device_id).get("state"):
+            self._opening = device_id
+            try:
+                self.flyNow.emit(device_id)
+            finally:
+                self._opening = ""
+
     def armBlockFor(self, device_id):
         """blockFor for «Заборона арму» on the flight screen: a flight that has started is never stopped by a check
         that has not run yet or by an update found meanwhile; those only keep the next «▶» waiting."""
@@ -339,6 +428,8 @@ class CameraPreparation(QObject):
         """{} = checked since it came online, not online, or no waiting for it; else what blockFor says."""
         if not self._is_online(device_id) or (device_id in self._online and device_id not in self._await):
             return {}
+        if wait == PREPARED_WAIT_S and device_id not in self._driven and self.flown_by_other(device_id):
+            return {}  # a prepared camera whose check waits until nobody else flies it («being asked» is not that)
         if self._armed() is True:
             return {}  # never checked while armed: waiting would lock the pilot out of a flying drone
         since = self._await.get(device_id)  # None: just came back, ``look`` has not run yet
@@ -352,7 +443,7 @@ class CameraPreparation(QObject):
         if device_id not in self._driven:
             self._next.pop(device_id, None)
         for wait in (PREPARED_WAIT_S, UNCHECKED_WAIT_S):  # «▶» is free again by itself
-            QTimer.singleShot(int(wait * 1000) + 100, self.changed.emit)
+            QTimer.singleShot(int(wait * 1000) + 100, self, self.changed.emit)
 
     def _settle(self, device_id):
         self._answered[device_id] = self._clock()
@@ -392,7 +483,8 @@ class CameraPreparation(QObject):
         """A prepared camera on the home screen that the station can look at again (its password, its version)."""
         if item.get("archived") or self.needs(item) or not _private(self._host(item)):
             return False
-        if not (self._passwords.has_own(item.get("id", "")) or self._marks is not None):
+        # The marks first: a password is read from Windows' store, 31 times at one «Почати політ» (up to 403 ms, 2026-12-25).
+        if self._marks is None and not self._passwords.has_own(item.get("id", "")):
             return False
         return item.get("onboardingState", "ready") == "ready" and bool(
             (item.get("openipcIdentity") or {}).get("prepared")
@@ -417,6 +509,7 @@ class CameraPreparation(QObject):
     def again(self, device_id):
         """«Підготувати ще раз»."""
         self._next.pop(device_id, None)
+        self._marked_by[device_id] = self._signer(device_id)
         self._devices.unprepare(device_id)
         self._soon()
 
@@ -458,6 +551,8 @@ class CameraPreparation(QObject):
             if self._touch.why(device_id):
                 self._flown(device_id)
                 continue
+            if self._skip_alone(device_id):
+                continue
             self._busy = device_id
             if self._states.get(device_id) != "offline":  # a switched-off camera stays quiet while looked at again
                 self._states.pop(device_id, None)  # nothing is said until it answers (_on_reached)
@@ -476,6 +571,8 @@ class CameraPreparation(QObject):
                 continue
             if not rotation.pending(device_id) or self._busy_for(device_id) or self._touch.why(device_id):
                 continue
+            if self._skip_alone(device_id):
+                continue
             self._busy = device_id
             self._rekey_next[device_id] = now + RETRY_S
             self._start(self._rekey, device_id, host)
@@ -486,18 +583,26 @@ class CameraPreparation(QObject):
             device_id, host = item.get("id", ""), self._host(item)
             if not self._rechecks(item) or self._touch.why(device_id):
                 continue  # only cameras on the home screen, never one that somebody flies
+            if device_id in self._later and self._flying(device_id):
+                continue  # opened before that check: after the flight
             since = now - self._checked.get(device_id, -1e9)
             waited = now - self._await.get(device_id, now)
             if device_id in self._await and waited < PREPARED_WAIT_S and not self._flying(device_id):
                 pass  # it came back: looked at now, «▶» waits for it
-            elif since < RECHECK_S:
+            elif since < RECHECK_S and device_id not in self._later:
                 continue
             elif camera_journal.device_up_for(device_id, since):
                 # Its agent answers and has run since the last check: not reset, reflashed or updated by hand (each
                 # restarts the camera), nothing to log in for (owner's camera, 2026-12-09: logins with the agent on).
                 continue
+            if self._skip_alone(device_id):  # only now: the question may cost the camera a login of its own
+                self._later.add(device_id)
+                if self.flown_by_other(device_id) and self._await.pop(device_id, None) is not None:
+                    self.changed.emit()  # its check comes after the other one's flight: «▶» is free meanwhile
+                continue  # only being asked: «▶» goes on waiting for the check, PREPARED_WAIT_S at most
             self._busy = device_id
             self._checked[device_id] = now
+            self._later.discard(device_id)
             self._start(self._recheck, device_id, host)
             return
         # Cameras prepared before the id was written onto them (2.0.48): only the id and the MAC, nothing else.
@@ -506,7 +611,7 @@ class CameraPreparation(QObject):
             prepared = (item.get("openipcIdentity") or {}).get("prepared") or {}
             if item.get("archived") or self.needs(item) or not prepared or prepared.get("id") or not _private(host):
                 continue
-            if now < self._stamp_next.get(device_id, 0) or self._touch.why(device_id):
+            if now < self._stamp_next.get(device_id, 0) or self._touch.why(device_id) or self._skip_alone(device_id):
                 continue
             self._busy = device_id
             self._stamp_next[device_id] = now + RETRY_S
@@ -529,10 +634,34 @@ class CameraPreparation(QObject):
             later, peers_due = prepared.get("keysLater"), bool(signature) and self._peers_due(device_id, prepared)
             if not hub_due and not later and not peers_due and not self._pass_due(device_id, prepared):
                 continue
+            if self._skip_alone(device_id):
+                continue
             self._busy = device_id
             self._wg_next[device_id] = now + RECHECK_S
             self._start(self._wg_sync, device_id, host)
             return
+
+    def _left_alone(self, device_id) -> bool:
+        """No login of the station's own to it now; a camera the person is adding right now is theirs."""
+        return device_id not in self._driven and self.leave_alone(device_id)
+
+    def _skip_alone(self, device_id) -> bool:
+        if not self._left_alone(device_id):
+            return False
+        self._waiting.add(device_id)
+        if self._run_async and not self._free_timer.isActive():
+            self._free_timer.start()
+        return True
+
+    def _look_if_free(self):
+        """Only memory is read while they wait: ``check`` asks the camera again, when it has to log in."""
+        held = lambda d: d not in self._driven and (self.flown_by_other(d) or self.being_asked(d))  # noqa: E731
+        free = {d for d in self._waiting if not held(d)}
+        self._waiting -= free
+        if not self._waiting:
+            self._free_timer.stop()
+        if free:
+            self._soon()
 
     def _flown(self, device_id):
         """Somebody flies this camera: looked at again in a minute."""
@@ -593,6 +722,26 @@ class CameraPreparation(QObject):
         if callable(key_logins) and self._key_only(device_id):
             return list(key_logins(device_id))
         return list(self._passwords.logins(host))
+
+    def _signer(self, device_id) -> str:
+        """Whose mark this camera had when it was prepared here: "" unless this station's own."""
+        item = next((x for x in self._devices.items if x.get("id") == device_id), {})
+        flash = ((item.get("openipcIdentity") or {}).get("prepared") or {}).get("flash") or {}
+        return str(flash.get("by") or "") if flash.get("trust") == "own" else self._marked_by.get(device_id, "")
+
+    def _note_key(self, device_id, state) -> str:
+        """A login that ended in ``state``: is it the station that has no key to this camera (KEY_TROUBLES), or ""? An
+        emptied store makes new keys silently: then the key that signed this camera's mark is not the station's any more."""
+        trouble = ""
+        if state == "no-access":
+            unreadable = getattr(self._passwords, "key_unreadable", None)
+            if callable(unreadable) and unreadable():
+                trouble = "no-key"
+            elif self._signer(device_id) and callable(getattr(self._marks, "own_ids", None)):
+                known = self._marks.own_ids()
+                trouble = "key-lost" if known and self._signer(device_id) not in known else ""
+        self._key_notes[device_id] = trouble
+        return trouble
 
     def _decide(self, device_id, camera_id):
         item = next((x for x in self._devices.items if x.get("id") == device_id), {})
@@ -666,7 +815,7 @@ class CameraPreparation(QObject):
         self._soon()
 
     def _recheck(self, device_id, host):
-        state = "unreachable"
+        state, told = "unreachable", False
         try:
             state = self._passwords.own_state(device_id, host) if self._passwords.has_own(device_id) else "ok"
             if state == "stale" and self._touch.why(device_id):
@@ -685,6 +834,9 @@ class CameraPreparation(QObject):
                         "copies": self._look_at_copies(session, device_id),
                     },
                 )
+                noted = self._key_notes.get(device_id, "")
+                if answer.get("state") in ("done", "no-access") and self._note_key(device_id, answer["state"]) != noted:
+                    told = True
                 release, virtual = answer.get("release", ""), bool(self._is_virtual(host))
                 if answer.get("state") != "done":
                     state = "unreachable"  # its version was not read: not checked
@@ -697,6 +849,8 @@ class CameraPreparation(QObject):
             state = "unreachable"
         finally:
             self._rechecked.emit(device_id, state)
+            if told:
+                self.changed.emit()  # «Обладнання» says it
 
     def recheck_soon(self):
         """Every camera on the home screen is looked at again at the next check (any thread)."""
@@ -825,6 +979,11 @@ class CameraPreparation(QObject):
                 result["state"] = "offline"  # switched off: looked at again soon, no failure shown
                 if self._on_home(device_id):
                     result.update(self._where(item, host, None))  # or answering at a new address (its MAC there)
+                self._finished.emit(device_id, result)
+                return
+            trouble = self._note_key(device_id, first.get("state"))
+            if trouble:
+                result["state"] = trouble
                 self._finished.emit(device_id, result)
                 return
             self._reached.emit(device_id)
@@ -1455,6 +1614,33 @@ class CameraPreparation(QObject):
         self._states[device_id] = "needs-flash"
         self._flash[device_id] = {"way": "network", "reason": FLASH_REASON["update"], "code": "update"}
         self._next[device_id] = float("inf") if device_id in self._driven else self._clock() + RECHECK_S
+
+    def release_told(self, device_id, text):
+        """Its /etc/os-release, read by the login that asked who flies it: known at once that it is on an older build,
+        though its full check waits for the end of another station's flight."""
+        item = next((x for x in self._devices.items if x.get("id") == device_id), {})
+        prepared = (item.get("openipcIdentity") or {}).get("prepared")
+        if not text or not prepared or self._busy == device_id or not self._on_home(device_id):
+            return
+        update = firmware_pin.update_for(text)
+        if update and self._is_virtual(self._host(item)):
+            update = firmware_pin.update_for(text, virtual=True)
+        if (update or {}) == self._updates.get(device_id, {}):
+            return
+        if update:
+            flown = self._states.get(device_id) == "flown"
+            self._note_update(device_id, update)
+            if flown:  # the camera's notes say so: that stays until the check
+                self._states[device_id] = "flown"
+        else:
+            said = firmware_pin.parse_release(text)
+            if not (said.get("BUILD_OPTION") and said.get("UHYLIANT_VERSION")):
+                return  # half an answer does not take «Оновити» away
+            self._updates.pop(device_id)  # its pilot's station has updated it
+            self._flash.pop(device_id, None)
+            self._states.pop(device_id, None)
+        self._next.pop(device_id, None)  # the full check: as soon as the camera is free
+        self.changed.emit()
 
     def _on_home(self, device_id) -> bool:
         """The station added this camera (it is on the home screen) and no window drives it now: it never leaves the

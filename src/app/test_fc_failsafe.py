@@ -109,7 +109,9 @@ def test_the_mavlink_reader_tells_it_and_forgets_it_with_the_drone():
 
 def test_the_new_parameters_are_the_last_of_the_list():
     """An index is what the station and the agent agree on: the ones of an older agent never move."""
-    assert MAV_PARAM_NAMES[38:] == ("FS_THR_ENABLE", "THR_FAILSAFE", "FS_LONG_ACTN", "FS_ACTION", "Q_ENABLE")
+    assert MAV_PARAM_NAMES[38:43] == ("FS_THR_ENABLE", "THR_FAILSAFE", "FS_LONG_ACTN", "FS_ACTION", "Q_ENABLE")
+    assert MAV_PARAM_NAMES[43] == "MODE_CH", "a Rover's name of the mode channel"
+    assert MAV_PARAM_NAMES[44:] == ("TUNE", "TUNE_CHAN", "ICE_START_CHAN"), "the knobs without an RCn_OPTION"
     assert MAV_PARAM_NAMES.index("RC16_REVERSED") == 37
 
 

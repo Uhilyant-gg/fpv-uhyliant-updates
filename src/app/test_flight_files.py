@@ -1,10 +1,12 @@
 """The journal of a flight on a disk that fails (audit of the recording 2026-12-31, findings 2-4 and 14)."""
 
 import json
+import ntpath
 import threading
 import time
 
 import pytest
+from PySide6.QtCore import QCoreApplication
 
 import control_notice
 import flight_files as ff
@@ -102,6 +104,7 @@ def test_a_disk_that_came_back_has_the_whole_flight_at_its_end(tmp_path, monkeyp
     disk.bad.clear()
     files.add(SECONDS, line(2))
     assert files.finish(lambda folder: {}) == home and rows(home) == [1, 2]
+    ff.settle(5)  # the copies go in a thread: the screen does not wait for it
     assert not spare.exists() and not files.moved
 
 
@@ -246,6 +249,49 @@ def test_a_spare_file_held_by_another_program_does_not_lose_a_saved_flight(tmp_p
     assert files.finish(lambda folder: {}) == home and rows(home) == [1]
 
 
+def test_leaving_a_short_visit_waits_for_no_disk_and_the_quit_does(tmp_path, monkeypatch):
+    """Deleting its folder held the screen's thread for up to 0.2 s at every short look at the flight screen."""
+    home, waits, held = tmp_path / "home", [], threading.Event()
+    files = ff.FlightFiles(home, {})
+    files.add(SECONDS, line(1))
+    assert files.finish(lambda folder: {}) == home
+    wait, rmtree = threading.Event.wait, ff.shutil.rmtree
+
+    def noted(event, timeout=None):
+        if threading.current_thread() is threading.main_thread():
+            waits.append(timeout)
+        return wait(event, timeout)
+
+    def slow(*args, **more):
+        wait(held, 5)
+        return rmtree(*args, **more)
+
+    monkeypatch.setattr(ff.shutil, "rmtree", slow)
+    monkeypatch.setattr(threading.Event, "wait", noted)
+    files.remove()
+    assert not [s for s in waits if s is not None], "only Thread.start's own"
+    held.set()
+    ff.settle(5)
+    assert not home.exists()
+
+
+def test_a_short_visit_goes_also_while_somebody_reads_it(tmp_path, monkeypatch):
+    home, tries, rmtree = tmp_path / "home", [], ff.shutil.rmtree
+    files = ff.FlightFiles(home, {})
+    files.add(SECONDS, line(1))
+    assert files.finish(lambda folder: {}) == home
+
+    def held(folder, **more):
+        tries.append(folder)
+        if len(tries) > 2:  # the list of flights has read its file
+            rmtree(folder, **more)
+
+    monkeypatch.setattr(ff.shutil, "rmtree", held)
+    files.remove()
+    ff.settle(5)
+    assert not home.exists() and len(tries) == 3
+
+
 def test_a_short_visit_does_not_come_back_when_the_disk_answers(tmp_path, monkeypatch, quick):
     disk, home = Disk(monkeypatch), tmp_path / "home"
     files = ff.FlightFiles(home, {})
@@ -270,6 +316,213 @@ def test_without_a_thread_the_lines_are_still_written(tmp_path, monkeypatch):
     files.add(SECONDS, line(1))
     assert rows(tmp_path / "home") == [1]
     assert files.finish(lambda folder: {"summary.json": "{}"}) == tmp_path / "home"
+
+
+def test_the_lines_are_forced_to_the_disk_in_flight_and_after_it(tmp_path, monkeypatch):
+    """Fault O23: Windows kept them in memory and a power cut took the last half a minute of the flight."""
+    forced, screen = [], threading.get_ident()
+    monkeypatch.setattr(ff, "SYNC_S", 0.0)
+    monkeypatch.setattr(ff.os, "fsync", lambda fd: forced.append((ff.os.fstat(fd).st_size, threading.get_ident())))
+    home = tmp_path / "home"
+    files = ff.FlightFiles(home, {})
+    files.add(SECONDS, line(1))
+    size = len(line(1))
+    assert wait_for(lambda: size in [n for n, _ in forced])
+    forced.clear()
+    assert files.finish(lambda folder: {"summary.json": "{}"}) == home
+    assert wait_for(lambda: len(forced) >= 4), "the header, the lines and the summary"
+    assert screen not in [thread for _, thread in forced]
+
+
+def test_a_disk_slow_to_force_the_lines_keeps_its_flight_and_one_that_hangs_does_not(tmp_path, monkeypatch, quick):
+    hold, asked = threading.Event(), threading.Event()
+    monkeypatch.setattr(ff, "SYNC_S", 0.0)
+    monkeypatch.setattr(ff, "SYNC_STALL_S", 1.0)
+    monkeypatch.setattr(ff.os, "fsync", lambda fd: (asked.set(), hold.wait(20)))
+    home, spare = tmp_path / "home", tmp_path / "spare"
+    files = ff.FlightFiles(home, {}, spare)
+    files.add(SECONDS, line(1))
+    assert asked.wait(5)
+    time.sleep(ff.STALL_S + 0.1)
+    files.add(SECONDS, line(2))
+    assert not files.moved and not files.stuck, "only slow"
+    time.sleep(1.0)
+    began = time.monotonic()
+    files.add(SECONDS, line(3))
+    assert time.monotonic() - began < 0.5 and files.moved
+    assert wait_for(lambda: has(spare, 3))
+    hold.set()
+    files.finish(lambda folder: {})
+
+
+def test_a_spare_copy_that_is_being_forced_to_the_disk_still_goes(tmp_path, monkeypatch):
+    """Windows does not delete an open file: both folders got the flight, and the spare one's thread still has it open."""
+    disk, home, spare = Disk(monkeypatch), tmp_path / "home", tmp_path / "spare"
+    hold, asked, finish = threading.Event(), threading.Event(), ff._Place._finish
+
+    def slow_finish(place):
+        if place.folder == home:
+            assert asked.wait(10)
+        finish(place)
+
+    def fsync(fd):
+        if threading.current_thread() is files._used[0]._thread and files._used[0].ended.is_set():
+            asked.set()
+            hold.wait(20)
+
+    monkeypatch.setattr(ff._Place, "_finish", slow_finish)
+    monkeypatch.setattr(ff, "END_STALL_S", 10.0)
+    disk.bad.add(home)
+    files = ff.FlightFiles(home, {}, spare)
+    monkeypatch.setattr(ff.os, "fsync", fsync)
+    files.add(SECONDS, line(1))
+    assert wait_for(lambda: files.moved and has(spare, 1))
+    disk.bad.clear()
+    assert files.finish(lambda folder: {}) == home
+    hold.set()
+    assert wait_for(lambda: not spare.exists())
+
+
+class Forcing:
+    """os.fsync of a home folder's file that takes ``seconds``, or stands still until ``hold`` is set."""
+
+    def __init__(self, monkeypatch, seconds=None):
+        self.asked, self.hold, self.seconds = threading.Event(), threading.Event(), seconds
+        self.thread = None
+        monkeypatch.setattr(ff, "SYNC_S", 0.0)
+        monkeypatch.setattr(ff.os, "fsync", self)
+
+    def __call__(self, fd):
+        if threading.current_thread() is self.thread and not self.asked.is_set():
+            self.asked.set()
+            self.hold.wait(self.seconds or 20)
+
+
+@pytest.mark.parametrize("seconds", [2.0, 3.0])
+def test_a_slow_disk_finishes_its_flight_in_its_own_folder(tmp_path, monkeypatch, seconds):
+    """Landing while the lines are being forced to a busy disk (review of fault O23)."""
+    disk, home, spare = Forcing(monkeypatch, seconds), tmp_path / "home", tmp_path / "spare"
+    files = ff.FlightFiles(home, {}, spare)
+    disk.thread = files._home._thread
+    files.add(SECONDS, line(1))
+    assert disk.asked.wait(5)
+    files.add(SECONDS, line(2))
+    began = time.monotonic()
+    assert files.finish(lambda folder: {"summary.json": "{}"}) == home and not files.moved
+    assert time.monotonic() - began <= ff.CLOSE_S + 0.3
+    assert rows(home) == [1, 2] and (home / "summary.json").exists()
+    assert wait_for(lambda: not spare.exists()), "one flight, one folder"
+
+
+@pytest.mark.parametrize("comes_back", [True, False])
+def test_the_cut_copy_of_a_flight_in_the_spare_folder_is_no_second_flight(tmp_path, monkeypatch, comes_back):
+    monkeypatch.setattr(ff, "CLOSE_S", 1.5)
+    forcing, disk = Forcing(monkeypatch), Disk(monkeypatch)
+    rt, clock, _ = make(tmp_path, [{"fps": 30, "lost": False, "armed": True}])
+    rt.spare_root = tmp_path / "spare"
+    rt.setActive(True)
+    home, root = rt._log.files.home, rt._log.files.home.parent
+    forcing.thread = rt._log.files._home._thread
+    clock.t += 1
+    rt.tick()
+    assert forcing.asked.wait(5)
+    rt.setActive(False)
+    folder = tmp_path / "spare" / home.name
+    assert rt.lastSummary["folder"] == str(folder) and (folder / "summary.json").exists()
+    assert (home / ff.HEADER).exists() and fl.list_flights(root, rt._now().date()) == []
+    if not comes_back:
+        disk.bad.add(home)
+    forcing.hold.set()
+    if comes_back:  # only slow: the whole flight is in its own folder after all
+        assert wait_for(lambda: (home / "summary.json").exists())
+        assert wait_for(lambda: [x["finished"] for x in fl.list_flights(root, rt._now().date())] == [True])
+    else:
+        assert wait_for(lambda: not (home / ff.HEADER).exists() and not (home / SECONDS).exists())
+        assert fl.list_flights(root, rt._now().date()) == []
+
+
+@pytest.mark.parametrize("how", ["bad", "still"])
+@pytest.mark.parametrize("when", ["flight", "end"])
+def test_a_spare_folder_that_fails_later_hands_the_flight_over_to_the_next(tmp_path, monkeypatch, quick, how, when):
+    disk, home = Disk(monkeypatch), tmp_path / "home"
+    first, second = tmp_path / "first" / "f", tmp_path / "second" / "f"
+    files = ff.FlightFiles(home, {}, [first, second])
+    disk.bad.add(home)
+    files.add(SECONDS, line(1))
+    assert wait_for(lambda: has(first, 1))
+    getattr(disk, how).add(first)
+    files.add(SECONDS, line(2))
+    if when == "flight":
+        time.sleep(0.3)
+        files.add(SECONDS, line(3))
+        assert wait_for(lambda: has(second, 3))
+    assert files.finish(lambda folder: {"summary.json": "{}"}) == second
+    assert rows(second) == ([1, 2, 3] if when == "flight" else [1, 2])
+    disk.bad.clear()
+    disk.hold.set()
+    assert wait_for(lambda: not first.exists())
+
+
+def test_no_spare_folder_is_touched_by_the_screens_thread(tmp_path, monkeypatch):
+    """Another disk may sleep; without memory for a thread of its own the spare folder waits for it."""
+    asked, attempt, start = [], ff._Place.attempt, threading.Thread.start
+    refused = [True]
+
+    def watched(place):
+        asked.append((place.folder, threading.current_thread() is threading.main_thread()))
+        attempt(place)
+
+    def no_thread(thread):
+        if refused[0] and thread.name == "flight-files":
+            raise RuntimeError("can't start new thread")
+        start(thread)
+
+    monkeypatch.setattr(ff._Place, "attempt", watched)
+    monkeypatch.setattr(threading.Thread, "start", no_thread)
+    disk, home, spare = Disk(monkeypatch), tmp_path / "home", tmp_path / "spare"
+    disk.bad.add(home)
+    files = ff.FlightFiles(home, {}, spare)
+    for n in range(6):
+        files.add(SECONDS, line(n))
+    assert files.moved and not any(folder == spare for folder, _ in asked)
+    refused[0] = False
+    files.add(SECONDS, line(6))
+    assert wait_for(lambda: has(spare, 7)) and rows(spare) == list(range(7))
+    assert not any(screen for folder, screen in asked if folder == spare)
+    assert files.finish(lambda folder: {}) == spare
+
+
+def test_the_next_spare_folder_is_taken_when_the_first_cannot_be(tmp_path, monkeypatch):
+    disk, home = Disk(monkeypatch), tmp_path / "home"
+    (tmp_path / "gone").write_text("no folder can be made here")
+    files = ff.FlightFiles(home, {}, [tmp_path / "gone" / "f", tmp_path / "other" / "f"])
+    disk.bad.add(home)
+    files.add(SECONDS, line(1))
+    assert wait_for(lambda: files.moved and has(tmp_path / "other" / "f", 1))
+    assert files.finish(lambda folder: {"summary.json": "{}"}) == tmp_path / "other" / "f"
+
+
+def test_the_spare_folder_on_another_disk_comes_first(tmp_path):
+    rt, _, _ = make(tmp_path, [{}])
+    asked = []
+    rt.spare_root = "C:/station/black-box-spare"
+    rt._other_disks = lambda root: asked.append(root) or ["E:/FPV Uhyliant/black-box-spare"]
+    rt._look_disks()
+    assert wait_for(lambda: QCoreApplication.processEvents() or rt._other_roots) and asked == [
+        "C:/station/black-box-spare"
+    ]
+    for folder, first in (("C:/Users/x/logs", "E:"), ("D:/logs", "C:"), ("e:/logs", "C:")):
+        rt._folder = folder
+        places = rt._spares("f")
+        assert len(places) == 2 and ntpath.splitdrive(str(places[0]))[0] == first, (folder, places)
+        assert all(place.name == "f" for place in places)
+
+
+def test_only_a_disk_with_room_is_a_spare_one(monkeypatch):
+    free = {"D:": fl.dvr.MIN_FREE_BYTES, "E:": 1000, "F:": None}
+    monkeypatch.setattr(fl.dvr, "other_disks", lambda known: [f"{letter}/FPV Uhyliant" for letter in free])
+    monkeypatch.setattr(fl.dvr, "free_bytes", lambda folder: free[ntpath.splitdrive(str(folder))[0]])
+    assert [root[:2] for root in fl.other_spares("C:/x")] == ["D:"]
 
 
 def flight(tmp_path, monkeypatch, spare):

@@ -110,7 +110,6 @@ class OwnRecorderPipeline(ThreadedRecorder):
 
     def __init__(self, path, on_finished, encoders=None, disk_factory=crash_mp4.DiskFile):
         super().__init__()
-        self.path = path
         self._on_finished = on_finished
         self._picker = encoders or picker()
         self._disk = disk_factory(path)
@@ -136,6 +135,11 @@ class OwnRecorderPipeline(ThreadedRecorder):
         self._limit.setSingleShot(True)
         self._limit.setInterval(int(STOP_S * 1000))
         self._limit.timeout.connect(self._give_up)
+
+    @property
+    def path(self):
+        """Where it is written: the disk's thread takes the next name when this one is there already."""
+        return self._disk.path
 
     # --- the screen's thread ---
     def configure(self, options):

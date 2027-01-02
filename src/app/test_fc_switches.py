@@ -20,15 +20,28 @@ def test_betaflight_arm_and_modes_from_mode_ranges():
     )
     found = msp_switches(parse_mode_ranges(payload), "BTFL")
     assert found == [
-        {"channel": 4, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1700, 2100]]},
-        {"channel": 5, "name": "ANGLE, HORIZON", "kind": "mode", "block": True},
-        {"channel": 6, "name": "BEEPER", "kind": "other", "block": False},
+        {"channel": 4, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1700, 2100]], "onUs": [[0, 1700, 2100]]},
+        {
+            "channel": 5,
+            "name": "ANGLE, HORIZON",
+            "kind": "mode",
+            "block": True,
+            "onUs": [[1, 900, 1300], [2, 1300, 1700]],
+        },
+        {"channel": 6, "name": "BEEPER", "kind": "other", "block": False, "onUs": [[13, 1700, 2100]]},
     ]
 
 
 def test_inav_ids_differ():
     found = msp_switches(parse_mode_ranges(ranges((10, 2, 32, 48), (51, 0, 32, 48))), "INAV")
-    assert found[0] == {"channel": 4, "name": "PREARM", "kind": "arm", "block": True, "armUs": [[1700, 2100]]}
+    assert found[0] == {
+        "channel": 4,
+        "name": "PREARM",
+        "kind": "arm",
+        "block": True,
+        "armUs": [[1700, 2100]],
+        "onUs": [[51, 1700, 2100]],
+    }
     assert found[1]["name"] == "NAV RTH" and found[1]["block"]
 
 
@@ -76,9 +89,9 @@ def test_ardupilot_params():
     assert ardupilot_switches({}) is None
     found = ardupilot_switches({"FLTMODE_CH": 5, "RC7_OPTION": 153, "RC8_OPTION": 0, "RC9_OPTION": 9})
     assert found == [
-        {"channel": 4, "name": "режими польоту", "kind": "mode", "block": True},
+        {"channel": 4, "name": "режими польоту", "kind": "mode", "block": True, "six": True},
         {"channel": 6, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1200, 2201]]},
-        {"channel": 8, "name": "функція 9", "kind": "mode", "block": True, "ground": True},
+        {"channel": 8, "name": "функція 9", "kind": "mode", "block": True, "ground": True, "slide": True},
     ]
     assert ardupilot_switches({"FLTMODE_CH": 0}) == []
 
@@ -91,7 +104,7 @@ def test_msp_runtime_tells_the_switches():
     msp._decode(2, b"BTFL")
     msp._decode(MSP_MODE_RANGES, ranges((0, 1, 32, 48)))
     assert msp.telemetry["fcSwitches"] == [
-        {"channel": 5, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1700, 2100]]}
+        {"channel": 5, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1700, 2100]], "onUs": [[0, 1700, 2100]]}
     ]
 
 
@@ -119,7 +132,7 @@ def test_mavlink_param_values_tell_the_switches():
         msg.pack(mav)  # gives it a header (system, component, sequence) as if it came over the wire
         worker._handle(msg)
     assert out[-1]["fcSwitches"] == [
-        {"channel": 5, "name": "режими польоту", "kind": "mode", "block": True},
+        {"channel": 5, "name": "режими польоту", "kind": "mode", "block": True, "six": True},
         {"channel": 6, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1200, 2201]]},
     ]
     assert out[-1]["armingRudder"] == 2, "the rudder-stick arming is read as it goes by (audit 2.1.37)"
@@ -134,6 +147,64 @@ def test_ardupilot_rudder_arming_and_its_stick():
     assert ardupilot_rudder(params) == {"channel": 0, "reversed": True}
     assert all(is_switch_param(n) for n in ("RCMAP_YAW", "RC4_REVERSED", "ARMING_RUDDER"))
     assert len(MAV_PARAM_NAMES) == len(set(MAV_PARAM_NAMES)) and all(len(n) <= 16 for n in MAV_PARAM_NAMES)
+
+
+OPTIONS = {f"RC{n}_OPTION": 0 for n in range(1, 17)}
+
+
+@pytest.mark.parametrize(
+    "params, channel, name, ground",
+    [
+        ({"TUNE": 4}, 5, "крутилка налаштування", False),  # Copter up to 4.5, tuning.cpp: always channel 6
+        ({"TUNE": 0}, None, "", False),
+        ({"TUNE": 4, "RC6_OPTION": 9}, 5, "функція 9", True),  # the channel has a function: tuning() returns
+        ({"TUNE_CHAN": 9}, 8, "крутилка налаштування", False),  # Plane, AP_Tuning
+        ({"TUNE_CHAN": 0, "ICE_START_CHAN": 0}, None, "", False),
+        ({"ICE_START_CHAN": 7}, 6, "запуск двигуна", True),  # Plane up to 4.5: with the motors off too
+        ({"TUNE_CHAN": 17}, None, "", False),
+        ({"TUNE_CHAN": -1}, None, "", False),
+    ],
+)
+def test_a_knob_without_an_option_is_named(params, channel, name, ground):
+    found = ardupilot_switches({"FLTMODE_CH": 8, **OPTIONS, **params})
+    found = [item for item in found if item["channel"] != 7]
+    assert [item["channel"] for item in found] == ([] if channel is None else [channel])
+    for item in found:
+        assert item["name"] == name and item["slide"] is True and item["block"] is True and item["kind"] == "mode"
+        assert item.get("ground", False) is ground
+
+
+def test_a_knob_shares_its_channel_with_a_function():
+    (item,) = ardupilot_switches({"FLTMODE_CH": 0, **OPTIONS, "RC7_OPTION": 153, "ICE_START_CHAN": 7})
+    assert item["name"] == "ARM, запуск двигуна" and item["kind"] == "arm" and item["knob"] == "too"
+    assert "modeToo" not in item and "slide" not in item, "its ARM is compared as without the knob"
+
+
+def test_a_channel_is_unnamed_only_while_its_parameter_was_not_read():
+    from fc_switches import ardupilot_unnamed
+
+    copter, plane = ({"FLTMODE_CH": 8, **OPTIONS, name: 1} for name in ("FS_THR_ENABLE", "THR_FAILSAFE"))
+    assert ardupilot_unnamed(copter) == [5]
+    assert ardupilot_unnamed({**copter, "TUNE": 0}) == ardupilot_unnamed({**copter, "TUNE": 4}) == []
+    some = [ch for ch in range(4, 16) if ch != 7]
+    assert ardupilot_unnamed(plane) == some
+    for one in ({"TUNE_CHAN": 0}, {"ICE_START_CHAN": 0}):
+        assert ardupilot_unnamed({**plane, **one}) == some, "the other one may still be on any channel"
+    assert ardupilot_unnamed({**plane, "TUNE_CHAN": 0, "ICE_START_CHAN": 0}) == []
+
+
+def test_what_the_controller_does_not_answer_changes_nothing():
+    """An older agent, another vehicle, a lost answer: no word about the knobs never makes the list less whole."""
+    from fc_switches import KNOB_PARAMS, ardupilot_switches_known, is_switch_param
+
+    assert all(is_switch_param(name) for name in KNOB_PARAMS)
+    assert not any(is_switch_param(name) for name in ("TUNE_PARAM", "TUNE_MIN", "TUNE_MAX", "ICE_ENABLE", "TUN"))
+    whole = {"FLTMODE_CH": 8, **OPTIONS}
+    assert ardupilot_switches_known(whole) and len(ardupilot_switches(whole)) == 1
+    assert not ardupilot_switches_known({"TUNE": 0, "TUNE_CHAN": 0, "ICE_START_CHAN": 0})
+    # Before RC6_OPTION came nobody knows whether the knob acts; the knobs alone are no list.
+    assert ardupilot_switches({"TUNE": 4}) is None and ardupilot_switches({"TUNE_CHAN": 9}) is None
+    assert ardupilot_switches({"TUNE": 4, "RC5_OPTION": 0}) == []
 
 
 def test_the_agents_parameter_list_is_the_stations():

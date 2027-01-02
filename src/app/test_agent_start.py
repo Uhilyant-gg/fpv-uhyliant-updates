@@ -181,6 +181,22 @@ def test_the_hello_is_answered_and_changes_nothing(camera):
     assert wait_until(cam.heard.exists, 3)
 
 
+def test_a_late_question_with_the_key_itself_is_answered_and_the_check_of_the_numbers_stays(camera):
+    """2026-12-31: the probe of a slower path comes after the next request. Numbered, it is refused as old (right so);
+    tagged with the key itself it is answered whenever it comes, and nothing of it is taken."""
+    cam = camera(control=True)
+    mine = cam.session()
+    cam.seq = 50
+    status = cam.ask(mine, fec=30)
+    late = ca.build_status_request(40, 10, KEY)
+    cam.sock.sendto(late, cam.addr)
+    data = ca.parse_status(cam.sock.recv(4096), KEY)
+    assert data["seq"] == 40 and data["fec"]["pct"] == 30, "answered; the spares stay as the request in use set them"
+    assert cam.ask(mine, packet=ca.build_status_request(41, 10, mine), wait=SILENCE_S) is None, "an old number: refused"
+    after = cam.ask(mine, fec=30)
+    assert after["rejected"] == status["rejected"] + 1, "only the old numbered one counts as refused"
+
+
 def test_what_was_recorded_before_a_restart_is_worth_nothing_after_it(camera):
     cam = camera(control=False)
     mine = cam.session()
@@ -783,3 +799,157 @@ def test_the_station_that_quits_in_the_air_switches_the_real_agent_off(tmp_path,
     cam.seq = 100000
     assert not cam.ask(wire)["control"]
     assert off_takes(cam, wire) < ca.OFF_CLOSE_S / 2, "the station that quits waits OFF_CLOSE_S and no longer"
+
+
+class TwoPaths(Answers):
+    """An agent over two paths: what goes the slow way arrives after everything sent in the same moment, and a number not
+    newer than the last one taken is refused, as in uhagent.c. With ``start`` it answers the key itself too."""
+
+    FAST, SLOW = "10.1.1.2", "10.47.0.5"
+
+    def __init__(self, start=""):
+        super().__init__()
+        self.start, self.key, self.last, self.late, self.refused, self.took = start, b"", 0, [], 0, []
+
+    def sendto(self, data, addr):
+        super().sendto(data, addr)
+        if data[3] == 2:
+            self.late.append((data, addr[0])) if addr[0] == self.SLOW else self.arrive(data, addr[0])
+
+    def arrive(self, data, host):
+        seq = struct.unpack_from("<I", data, 4)[0]
+        mine = ca.start_key(self.key, self.start) if self.start else self.key
+        if data[-ca.MAC_LEN :] == ca.mac(mine, data[: -ca.MAC_LEN]):
+            if seq <= self.last:
+                self.refused += 1
+                return
+            self.last = seq
+            self.took.append((seq, host))
+            self.inbox.append((answer(seq, mine, self.start), host))
+        elif self.start:
+            self.inbox.append((answer(seq, self.key, self.start), host))
+
+    def slow_ones_come(self):
+        late, self.late = self.late, []
+        for data, host in late:
+            self.arrive(data, host)
+
+    def recvfrom(self, n):
+        if not self.inbox:
+            raise BlockingIOError
+        data, host = self.inbox.pop(0)
+        return data, (host, ca.UDP_PORT)
+
+
+def two_paths(tmp_path, start):
+    agent, _box = station(tmp_path)
+    box = TwoPaths(start)
+    box.key = agent._key
+    agent._socket_factory = lambda h: box
+    agent._sock = box
+    agent._connections.agent_paths = lambda d: [box.FAST, box.SLOW]
+    agent._connections.agent_path_allowed = lambda d, h: True
+    return agent, box
+
+
+def test_the_delay_of_a_slower_path_is_measured(tmp_path):
+    """Owner's two PCs, 2026-12-31: the video through the tunnel, the agent asked over the LAN: the delay was «—»."""
+    agent, box = two_paths(tmp_path, "ab" * 16)
+    agent._ask_status()
+    agent._read_answers()  # the agent named its start
+    for _ in range(ca.PATH_SAMPLES):
+        agent._probe_at = 0.0
+        agent._ask_status()
+        agent._read_answers()
+        time.sleep(0.06)
+        box.slow_ones_come()
+        agent._read_answers()
+    paths = agent.pathsFor("cam")
+    assert paths[box.SLOW]["rttMs"] >= 50, paths
+    assert agent.path_ms("cam", box.SLOW) >= 50 and agent.path_ms("another", box.SLOW) is None
+    assert agent.path_age(box.SLOW) < 5, "and is not taken for an old one"
+    assert agent._paths[box.SLOW]["rtt"] == [], "the choice of the path does not go by it"
+    assert agent._host == box.FAST and paths[box.FAST]["rttMs"] < 50, "the quicker one stays in use"
+    assert agent._rtt_ms < 50, "the delay of the path in use is its own"
+
+
+def test_the_agent_s_check_of_the_numbers_is_not_gone_round(tmp_path):
+    agent, box = two_paths(tmp_path, "ab" * 16)
+    agent._ask_status()
+    agent._read_answers()
+    box.slow_ones_come()
+    agent._read_answers()
+    count = len(box.sent)
+    agent._probe_at = 0.0
+    agent._ask_status()
+    probes = [d for d, a in box.sent[count:] if a[0] == box.SLOW and d[3] == 2]
+    assert len(probes) == 2
+    plain, numbered = probes
+    assert plain[-ca.MAC_LEN :] == ca.mac(agent._key, plain[: -ca.MAC_LEN])
+    assert struct.unpack_from("<2H", plain, 9)[1] & ~1 == 0, "no controls, no pause, no flight in it"
+    assert numbered[-ca.MAC_LEN :] == ca.mac(agent._wire(), numbered[: -ca.MAC_LEN]), "the probe of before goes as ever"
+    numbers = [struct.unpack_from("<I", d, 4)[0] for d, _a in box.sent]
+    assert len(numbers) == len(set(numbers)), "no number is used twice"
+    # Between the probes (PATH_PROBE_S) nothing more goes the other way.
+    count = len(box.sent)
+    agent._read_answers()
+    agent._ask_status()
+    assert not [a for _d, a in box.sent[count:] if a[0] == box.SLOW]
+
+
+def one_round(agent, box, fast_s, slow_s, probe=True):
+    """A request and its answers, each path with its own delay."""
+    agent._probe_at = 0.0 if probe else time.monotonic()
+    agent._ask_status()
+    held, box.inbox = box.inbox, []
+    time.sleep(min(fast_s, slow_s))
+    box.slow_ones_come() if slow_s < fast_s else box.inbox.extend(held)
+    agent._read_answers()
+    time.sleep(abs(slow_s - fast_s))
+    box.inbox.extend(held) if slow_s < fast_s else box.slow_ones_come()
+    agent._read_answers()
+
+
+@pytest.mark.parametrize("slow_too", [False, True])
+def test_a_short_stall_of_the_lan_does_not_send_the_controls_through_the_tunnel(tmp_path, slow_too):
+    agent, box = two_paths(tmp_path, "ab" * 16)
+    agent._moved_at = -1e9
+    agent._ask_status()
+    agent._read_answers()
+    for _ in range(ca.PATH_SAMPLES):
+        one_round(agent, box, 0.002, 0.008)
+    one_round(agent, box, 0.06, 0.066 if slow_too else 0.008)
+    one_round(agent, box, 0.06, 0.07, probe=False)
+    agent._choose_path()
+    assert agent._host == box.FAST, agent._paths
+
+
+def test_a_late_delay_of_another_path_names_no_start(tmp_path):
+    """The agent started again, its new start is known; an answer of the old one comes late through the tunnel."""
+    agent, box = two_paths(tmp_path, "ab" * 16)
+    agent._ask_status()
+    agent._read_answers()
+    agent._probe_at = 0.0
+    agent._ask_status()
+    box.slow_ones_come()
+    agent._start = (agent._key, "cd" * 16, ca.start_key(agent._key, "cd" * 16))
+    agent._read_answers()
+    assert agent._start[1] == "cd" * 16
+    assert agent._paths[box.SLOW]["shown"], "its delay is shown"
+
+
+def test_an_agent_that_names_no_start_is_probed_as_before(tmp_path):
+    agent, box = two_paths(tmp_path, "")
+    agent._ask_status()
+    agent._read_answers()
+    count = len(box.sent)
+    agent._probe_at = 0.0
+    agent._ask_status()
+    probes = [d for d, a in box.sent[count:] if a[0] == box.SLOW and d[3] == 2]
+    assert len(probes) == 1
+    box.late, late = [], box.late
+    for data, host in late[-1:]:
+        box.last = 0  # this time it comes in order
+        box.arrive(data, host)
+    agent._read_answers()
+    assert agent.pathsFor("cam")[box.SLOW]["rttMs"] is not None

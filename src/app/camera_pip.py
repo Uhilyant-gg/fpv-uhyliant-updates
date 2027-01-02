@@ -32,9 +32,9 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
-
+import encoder_access
 import json_store
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 PATH = "/api/v1/pip"
 POLL_MS = 3000
@@ -364,6 +364,8 @@ class CameraPip(QObject):
         camera = self._camera
         if self.available or not self._flying(camera) or not self._known(camera):
             return ""
+        if encoder_access.only_looks(self._agent):
+            return ""  # the camera tells its pilot's station alone: not heard here is no fault
         state = self._state
         if state is None:
             return LOST_SILENT
@@ -835,7 +837,7 @@ class CameraPip(QObject):
             self._state = None
             self._message = ""
             self.changed.emit()
-        if not host or not self._agent.runs_ours_at(host):
+        if not encoder_access.may_ask(self._agent, host):
             self._synced.discard(camera)  # heard again later: its saved settings are given back
             self._reachable = ""
             if self._state is not None:
@@ -882,7 +884,7 @@ class CameraPip(QObject):
         self._refused.clear()
         self._waiting_since = None
         self._asked_at = -1e9
-        QTimer.singleShot(0, self.refresh)
+        QTimer.singleShot(0, self, self.refresh)
 
     def _keep(self, **values):
         """The operator's choice, kept for this camera (given back when it is heard again)."""
@@ -956,7 +958,7 @@ class CameraPip(QObject):
         """«Вийти»: the flown camera stops its USB stream at once (hold=1), whatever is looked at next. A firmware
         without ``hold`` answers 400: nothing changes there."""
         host = self._connections.control_host(camera)
-        if not host or not self._agent.runs_ours_at(host):
+        if not encoder_access.may_ask(self._agent, host):
             return
         if camera == self._camera and self._state is not None and "hold" not in self._state:
             return  # a firmware without it (Uhiles ≤ 2.1.31)
@@ -1085,7 +1087,7 @@ class CameraPip(QObject):
         elif was_busy:
             self._message = message
             self._state = self._before  # what the camera had before; asked again at once
-            QTimer.singleShot(0, self.refresh)
+            QTimer.singleShot(0, self, self.refresh)
         else:
             # A poll without an answer: one lost packet keeps the controls, three in a row hide them.
             self._misses += 1

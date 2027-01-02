@@ -314,6 +314,7 @@ class Dvr(QObject):
 
 class Recorder:
     made = []
+    error, frames, working = "", 0, False
 
     def __init__(self, path, zero):
         self.path, self.packets, self.stopped, self.zero = path, [], False, zero
@@ -576,6 +577,40 @@ def _second_of(rt, clock, numbers, ssrc=0x7E57):
     return rt.packets_sent, rt.lossPct
 
 
+def test_the_hole_of_an_outage_is_not_its_loss():
+    """By the main video's rule (rtp_relay.Outages)."""
+    rt, clock = _counting()
+
+    def come(numbers):
+        for n in numbers:
+            clock[0] = 100.0 + n * 0.066
+            rt._see(rtp(n, n * 3600, TRAIL), 0.0)
+
+    come(range(20))
+    come(range(60, 70))  # 2.6 s of nothing, 40 packets cut off
+    clock[0] += 0.01
+    rt._look()
+    assert (rt.packets_sent, rt.lossPct) == (30, 0.0)
+    come(range(71, 90, 2))  # and ordinary loss right after it
+    clock[0] += 0.01
+    rt._look()
+    assert 44 <= rt.lossPct <= 50.0  # the first moment of the return is still the outage's (OUTAGE_EDGE_S)
+
+
+def test_a_link_that_keeps_breaking_is_its_loss():
+    rt, clock = _counting()
+    seen = []
+    for n in range(15 * 20):
+        if n % 25 < 16:  # 1.1 s come, 0.6 s do not
+            clock[0] = 100.0 + n * 0.066
+            rt._see(rtp(n, n * 3600, TRAIL), 0.0)
+        if n % 15 == 14:
+            clock[0] = 100.0 + (n + 0.5) * 0.066
+            rt._look()
+            seen.append(rt.lossPct)
+    assert sum(seen[4:]) / len(seen[4:]) > 25
+
+
 def _counting(connections=None, devices=None):
     clock = [100.0]
     rt = ThermalRuntime(devices or Devices(), connections or Connections(), None, clock=lambda: clock[0], look_ms=0)
@@ -825,3 +860,143 @@ def test_the_second_stream_counts_its_own_losses_and_unevenness(tmp_path):
     rt._see(rtp(40001, 900, b"\0" * 100), 0.0)
     rt._look()
     assert rt.lossPct == 0.0
+
+
+def _in_step(pictures, times, since=0, worst=0.05):
+    """Each picture stands where the camera took it (its clock: 5 s at the file's start)."""
+    for (_, own), seconds in list(zip(pictures, times))[since:]:
+        assert abs(seconds - (own - 5)) < worst, (own - 5, seconds)
+
+
+@pytest.mark.parametrize("stop_s", (4.2, 7.7, 30.0))
+@pytest.mark.parametrize("quicker", (12, 3), ids=("in a flash", "three times as fast"))
+@pytest.mark.parametrize("before", (9.96, 10.0, 14.0))
+def test_pictures_the_link_held_stand_where_they_were_taken(tmp_path, stop_s, quicker, before):
+    """Virtual camera, 2026-12-28: after 7.7 s about 175 pictures were squeezed into 0.6 s of the file."""
+    pictures, now = [], 0.0
+    for n in range(round((before + stop_s * 2 + 30) * 25)):
+        taken = n / 25
+        stands = before < taken <= before + stop_s
+        now = max(taken, before + stop_s if stands else 0.0, now + 1 / 25 / quicker if now > taken else 0.0)
+        pictures.append((100 + now, 5 + taken))
+    _in_step(pictures, _file_times(tmp_path, pictures, zero=lambda: 100.0))
+
+
+def test_held_pictures_with_a_part_lost_and_a_second_stop_stay_in_step(tmp_path):
+    pictures = [(100 + n / 25, 5 + n / 25) for n in range(250)]
+    pictures += [(122 + (n - 400) / 300, 5 + n / 25) for n in range(400, 450)]  # the oldest 6 s are lost
+    pictures += [(125 + (n - 450) / 300, 5 + n / 25) for n in range(450, 625)]  # it stood again for 3 s
+    pictures += [(100 + n / 25, 5 + n / 25) for n in range(640, 1400)]
+    _in_step(pictures, _file_times(tmp_path, pictures, zero=lambda: 100.0))
+
+
+def test_a_restart_whose_clock_lands_ahead_is_not_taken_for_held_pictures(tmp_path):
+    """Away for 40 s, and its new clock is 5 s past the old one: late by 35 s, but it comes no faster than it is taken."""
+    before = [(100 + n / 25, 5 + n / 25) for n in range(250)]
+    after = [(150 + n / 25 + n % 3 * 0.02, 20 + n / 25) for n in range(500)]
+    times = _file_times(tmp_path, before + after, zero=lambda: 100.0)
+    assert all(abs(t - (at - 100)) < 0.07 for (at, _), t in zip(before + after, times))
+
+
+def test_a_record_stopped_right_after_a_long_stop_of_the_link_keeps_its_last_pictures(tmp_path):
+    pictures = [(100 + n / 25, 5 + n / 25) for n in range(250)] + [(118 + n / 999, 15 + n / 25) for n in range(5)]
+    assert len(_file_times(tmp_path, pictures, zero=lambda: 100.0)) == 255
+
+
+@pytest.mark.parametrize("when", ("recording", "closing"))
+def test_the_pilot_is_told_once_that_camera_twos_file_broke(tmp_path, when):
+    """Audit 2026-12-31, finding 15: the error was kept in the recorder and shown nowhere."""
+    rt = ThermalRuntime(Devices(), Connections(), tmp_path, look_ms=0, recorder=Recorder)
+    dvr, told = Dvr(), []
+    dvr.second_failed = lambda: told.append(1)
+    rt.attach_dvr(dvr)
+    dvr.recording, dvr.path = True, tmp_path / "f.mp4"
+    dvr.recordingChanged.emit()
+    rec = Recorder.made[-1]
+    rec.working = True
+    rt._look()
+    assert not told
+    if when == "closing":
+        dvr.recording = False
+        dvr.recordingChanged.emit()
+        rt._look()
+    rec.error, rec.working = "disk", False
+    rt._look()
+    rt._look()
+    dvr.recording = False
+    dvr.recordingChanged.emit()
+    rt._look()
+    assert told == [1]
+
+
+@pytest.mark.parametrize("when", ("recording", "closing"))
+def test_camera_twos_file_on_the_disk_the_main_record_has_left_is_named_at_once(tmp_path, when):
+    """Second review of PR 1086: it was said only when the disk let its recorder go."""
+    rt = ThermalRuntime(Devices(), Connections(), tmp_path, look_ms=0, recorder=Recorder)
+    dvr, told, left = Dvr(), [], []
+    dvr.second_failed = lambda: told.append(1)
+    dvr.left_behind = lambda path: Path(path).parent in left
+    rt.attach_dvr(dvr)
+    dvr.recording, dvr.path = True, tmp_path / "usb" / "f.mp4"
+    dvr.recordingChanged.emit()
+    Recorder.made[-1].working = True
+    left.append(tmp_path / "another")
+    rt._look()
+    assert not told
+    if when == "closing":
+        dvr.recording = False
+        dvr.recordingChanged.emit()
+    left.append(tmp_path / "usb")
+    rt._look()
+    rt._look()
+    assert told == [1]
+
+
+def test_a_disk_that_takes_no_more_is_the_recorders_error(tmp_path):
+    rec = ThermalRecorder(tmp_path / "no such folder" / "t.mp4")
+    import test_dvr_own
+
+    test_dvr_own.feed_thermal(rec, lambda n: (50 + n * 0.04, n * 0.04))
+    rec.stop(wait_s=5)
+    assert rec.error and not rec.working
+
+
+def test_a_disk_that_hangs_at_the_end_is_the_recorders_error(tmp_path, monkeypatch):
+    """Review of PR 1086: the file's end was waited for, and nobody looked whether it came."""
+    import threading
+
+    import camera_thermal
+    import crash_mp4
+    import test_dvr_own
+
+    goes_on, real = threading.Event(), crash_mp4.DiskFile
+    monkeypatch.setattr(camera_thermal, "DISK_WAIT_S", 0.2, raising=False)
+    monkeypatch.setattr(crash_mp4, "DiskFile", lambda path: real(path, sync=lambda fd: goes_on.wait(20)))
+    try:
+        rec = ThermalRecorder(tmp_path / "t.mp4")
+        test_dvr_own.feed_thermal(rec, lambda n: (50 + n * 0.04, n * 0.04))
+        rec.stop(wait_s=5)
+        assert rec.frames and rec.error and not rec.working
+    finally:
+        goes_on.set()
+
+
+def test_stopping_a_recorder_that_died_does_not_hold_the_screen(tmp_path):
+    """Review of PR 1086: its full queue was waited for half a second on the screen's thread."""
+    import types
+
+    def refuse(*_args, **_kwargs):
+        raise OSError("no")
+
+    rec = ThermalRecorder(tmp_path / "t.mp4", av_module=types.SimpleNamespace(open=refuse))
+    import test_dvr_own
+
+    test_dvr_own.feed_thermal(rec, lambda n: (50 + n * 0.04, n * 0.04))
+    rec._thread.join(5)
+    assert rec.error and not rec.working
+    for n in range(3000):
+        rec.feed(b"x" * 20, 60.0)
+    assert rec.dropped > 0, "its queue has an end"
+    began = time.monotonic()
+    rec.stop()
+    assert time.monotonic() - began < 0.2

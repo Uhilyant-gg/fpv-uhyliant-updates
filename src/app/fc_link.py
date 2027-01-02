@@ -42,7 +42,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 from crsf_runtime import crc8_dvb_s2
 from fc_failsafe import ACTION_PARAMS
-from fc_switches import MAV_PARAM_NAMES
+from fc_switches import KNOB_PARAMS, MAV_PARAM_NAMES
 import fc_advice
 import thread_start
 from msp_runtime import MSP_FC_VARIANT, MspParser, build_request, poll_command
@@ -71,15 +71,16 @@ PARAM_FIRST_TICK_MS = 250  # the first list of a stream: its ARM switch is known
 PARAM_SWEEP_S = 60
 PARAM_FIRST_SWEEPS = 3  # … and asked for again at once while some of its switches have not come
 PARAM_BATCH = 8
-# The switches (RCn_OPTION) first, then the mode channel, the rudder and the battery, the reversed channels last.
-PARAM_ORDER = tuple(
-    sorted(
-        range(len(MAV_PARAM_NAMES)),
-        key=lambda i: (
-            0 if MAV_PARAM_NAMES[i].endswith("_OPTION") else 2 if MAV_PARAM_NAMES[i].endswith("_REVERSED") else 1
-        ),
-    )
-)
+
+
+def _param_turn(i):
+    """The switches (RCn_OPTION) first, then the mode channel, the rudder and the battery, the reversed channels, the knobs
+    last: nothing else is read later for them."""
+    name = MAV_PARAM_NAMES[i]
+    return 3 if name in KNOB_PARAMS else 0 if name.endswith("_OPTION") else 2 if name.endswith("_REVERSED") else 1
+
+
+PARAM_ORDER = tuple(sorted(range(len(MAV_PARAM_NAMES)), key=_param_turn))
 PORT_RE = re.compile(r"^/dev/tty(?:AMA|S)\d{1,2}$")
 LIST_COMMAND = "ls /dev/ttyAMA* /dev/ttyS* 2>/dev/null; echo ---; cat /proc/cmdline"
 # "Which flight controller are you?" in MSP v1, written as octal for busybox printf.
@@ -593,7 +594,7 @@ def detect(session, ports=None, bauds=AUTO_BAUDS, wanted_protocol="", pause=time
 def parse_scan(text: str):
     """The camera's own scan (SCAN_COMMAND's output): None for an image without the scanner, else {status: found /
     none / failed / scanning, port, baud, protocol, variant, quick, found: [{port, baud, protocol, detail}], unknown:
-    [ports], hung: "port speed"}."""
+    [ports], hung: "port speed", waiting / waiting_rc: the saved controller's ports, silent at the scan}."""
     out = {"found": [], "unknown": []}
     scanner = False
     for line in (text or "").splitlines():
@@ -643,7 +644,27 @@ def scan_link(scan: dict) -> dict | None:
             if rc:
                 link["rc"] = rc
             return link
-    return None
+    return scan_waiting(scan) if not found else None
+
+
+def scan_waiting(scan: dict) -> dict | None:
+    """The saved flight controller that was silent at the camera's start (its power may come later): the camera keeps its
+    ports open at its speeds and names them («waiting=», «waiting_rc=»), so it is read there as soon as it speaks."""
+    words = str((scan or {}).get("waiting") or "").split()
+    if len(words) < 3 or words[2] not in PROTOCOLS:
+        return None
+    try:
+        port, baud = check_port(words[0]), int(words[1])
+        check_baud(baud)
+    except (TypeError, ValueError):
+        return None
+    variant = words[3] if len(words) > 3 and words[3] != "-" else ""
+    link = {"port": port, "baud": baud, "protocol": words[2], "detail": VARIANTS.get(variant, variant)}
+    rc = str(scan.get("waiting_rc") or "").split()
+    rc = check_rc({"port": rc[0], "baud": rc[1], "protocol": rc[2]}) if len(rc) >= 3 else None
+    if rc and rc["port"] != port:
+        link["rc"] = rc
+    return link
 
 
 def check_rc(rc) -> dict | None:
@@ -799,6 +820,7 @@ class FcLinkRuntime(QObject):
         self._told_streaming = -1
         self._external = False
         self._surveying = ""  # the camera the ground search is listening on now
+        self.leave_alone = lambda device_id: False  # camera_agent.leave_alone: another station flies it
         self._survey = QTimer(self)
         self._survey.setInterval(SURVEY_TICK_MS)
         self._survey.timeout.connect(self.surveyOnce)
@@ -954,12 +976,15 @@ class FcLinkRuntime(QObject):
         text = " · ".join(parts)
         if live and self._state == "streaming":
             return {"text": text + " ✓" + (" · через камеру" if self._via_agent else ""), "ok": True}
+        late = bool(scan_waiting(scan))  # silent at the camera's start: waited for, not «found»
         if live and self._state == "waiting":
-            if scan:
+            if scan and not late:
                 return {
                     "text": text + " · даних немає: можливо, підключено інший польотник",
                     "ok": None,
                 }
+            return {"text": text + " · чекаю дані", "ok": None}
+        if late:
             return {"text": text + " · чекаю дані", "ok": None}
         if scan:
             return {"text": text + " · камера знайшла сама", "ok": True}
@@ -1141,7 +1166,7 @@ class FcLinkRuntime(QObject):
         if self._surveying or self._state == "searching" or not self._may_probe():
             return
         for item in list(getattr(self._devices, "items", []) or []):
-            if not self._wants_survey(item):
+            if not self._wants_survey(item) or self.leave_alone(item["id"]):
                 continue
             device = item["id"]
             host = self._connections.control_host(device)
@@ -1302,7 +1327,7 @@ class FcLinkRuntime(QObject):
                 self._may_listen = self._may_listen or self._listening
             self.changed.emit()
             if self._active and device == self._device():
-                QTimer.singleShot(int(wait * 1000), self._start)
+                QTimer.singleShot(int(wait * 1000), self, self._start)
             return
         entry = dict(self._store.get(device, {}))
         if result is not None:

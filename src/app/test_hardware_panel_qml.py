@@ -21,9 +21,11 @@ Bc = make('Bc', {'streaming': bool, 'active': bool, 'elapsedText': str, 'bitrate
            {'stop': ((), None, lambda self: stops.append(1))})
 Agent = make('Agent', {'agentText': str, 'enabled': bool, 'state': 'QVariantMap', 'report': 'QVariantMap', 'stuckText': str,
                        'controlOff': 'QVariantMap'},
-             {'numbersFor': ((str, 'QVariant'), 'QVariantMap', lambda self, d, v: {'uptimeText': '37 хв', 'cpu': 64})})
+             {'restartWhy': ((str,), str, lambda self, d: HELD[0]),
+              'numbersFor': ((str, 'QVariant'), 'QVariantMap', lambda self, d, v: {'uptimeText': '37 хв', 'cpu': 64})})
 Arm = make('Arm', {'reason': str, 'zone': str, 'checklist': 'QVariantList', 'holdNote': str})
 stops = []
+HELD = ['']
 reboots = []
 kept = []
 def put(name, obj):
@@ -134,6 +136,13 @@ assert find('hardwareCameraReboot').property('enabled'), 'never blocked in the a
 find('hardwareCameraReboot').clicked.emit(); app.processEvents()
 inside('hardwareRebootYes').clicked.emit(); app.processEvents()
 assert reboots == [1]
+assert not find('hardwareRebootHeld').property('visible')
+find('hardwareCameraReboot').clicked.emit(); HELD[0] = 'Дроном керує інша станція'; emit('cameraAgent', report={'x': 1})
+assert not inside('hardwareRebootYes').property('enabled'), 'the controls were handed over while it asked'
+assert not find('hardwareCameraReboot').property('enabled') and find('hardwareRebootHeld').property('visible')
+assert find('hardwareRebootHeld').property('text') == HELD[0]
+inside('hardwareRebootCancel').clicked.emit(); HELD[0] = ''; emit('cameraAgent', report={})
+assert find('hardwareCameraReboot').property('enabled')
 emit('cameraGuard', rebooting=True)
 assert find('hardwareCamera').property('value') == 'перезапускається…' and not find('hardwareCameraReboot').property('enabled')
 emit('cameraGuard', rebooting=False)

@@ -11,8 +11,10 @@ import base64
 import json
 import os
 import time
+from pathlib import Path
 
 import trial_rules as rules
+from json_store import read_json_dict, write_json_atomic
 from PySide6.QtCore import (
     QBuffer,
     QCoreApplication,
@@ -40,6 +42,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtQml import QQmlEngine, QQmlExpression
 
+CHECKS = "test-mode-presets.json"  # the checks of presets that are not over
 CLOSE_ON_ESCAPE = 0x10  # QQuickPopup::CloseOnEscape
 HINT = "hoverHintTip"  # the tip under the mouse: not a window
 MAX_NOTCHES = 20
@@ -87,23 +90,23 @@ STEERED = (
 )
 
 OTHER_STATION = (
-    "на цьому комп’ютері працює ще одна станція (або програма, що слухає MAVLink): для камери вони одна й та сама станція, "
-    "і керування могло б перерватися. Закрийте її або відкрийте політ самі"
+    "на цьому комп’ютері працює ще одна станція (або програма, що слухає MAVLink): можливо, вона зараз летить. "
+    "Закрийте її або відкрийте політ самі"
 )
 RADIO_HERE = "до цього комп’ютера підключено пульт (або порт, схожий на нього): політ відкриває й залишає лише людина"
 
 
 def _other_station() -> bool:
-    """Another station of this computer runs. To the camera both are the same one (one secret in Windows' store): asking
-    its agent from here takes the session, and with it the controls, from the station that may be flying. Seen by the
-    name it is brought to the front with, which is only looked for (a connection would show its window), and by the port
-    where every station hears its drone's MAVLink."""
+    """Another station of this computer runs, and may be flying. To the camera it is another one (trial_main.another_station),
+    but the network, the video's and the MAVLink's ports of this computer are shared: a flight beside it is a person's
+    choice. Seen by the name it is brought to the front with, in whatever case Windows lists it, which is only looked for
+    (a connection would show its window), and by the port where every station hears its drone's MAVLink."""
     import psutil
     import single_instance
 
     name = single_instance.server_name().removesuffix("-trial")
     folder = PIPES if os.name == "nt" else QDir.tempPath()
-    if name in os.listdir(folder):
+    if name.lower() in (found.lower() for found in os.listdir(folder)):
         return True
     held = [c for c in psutil.net_connections("udp") if c.laddr and c.laddr.port == MAVLINK_PORT]
     return any(c.pid != os.getpid() for c in held)
@@ -215,11 +218,17 @@ def _in_paint_order(items):
 
 
 class Driver:
-    def __init__(self, root, rt=None):
+    def __init__(self, root, rt=None, folder=None):
         self.root = root
         self.rt = rt  # the station's runtimes: without them no flight is opened or left
         self._looked_at = ""  # the camera whose flight controller is asked before «Політ»
+        # camera -> {"before": the preset a person had, "set": what the test mode set instead}, while a check goes on
+        self._checks_file = folder and Path(folder) / CHECKS
+        self._checks = read_json_dict(self._checks_file) if folder else {}
+        if rt is not None:
+            rt.video_preset_runtime.changed.connect(self._a_person_set)
         self.context = QQmlEngine.contextForObject(root)
+        self._expressions = {}  # text -> what qml() made of it
         self._presser, self._roller = _mouse(1, root), _mouse(2, root)
         self._clock = 0
         self._not_off: set[str] = set(
@@ -289,11 +298,29 @@ class Driver:
 
     # --- what is there -------------------------------------------------------------------------------------------------
     def qml(self, text):
-        """Runs constant QML of this package in Main.qml's context."""
-        expression = QQmlExpression(self.context, self.root, text)
+        """Runs constant QML of this package in Main.qml's context. Each text is made once: Qt compiles every new
+        expression anew and keeps 3.6 KB of it until the station closes, and watch() asks four times a second
+        (51 MB an hour, 2027-01-02)."""
+        expression = self._expressions.get(text)
+        if expression is None:
+            expression = self._expressions[text] = QQmlExpression(self.context, self.root, text, self.root)
+        expression.clearError()
         value = expression.evaluate()
         if expression.hasError():
             raise Refused("QML: " + expression.error().toString())
+        return value[0] if isinstance(value, tuple) else value
+
+    @staticmethod
+    def _inside(item, text, context):
+        """The same for a window or a button: its expression is kept as its child and goes with it. None = an error."""
+        straight = Qt.FindChildOption.FindDirectChildrenOnly
+        expression = item.findChild(QQmlExpression, text, straight)
+        if expression is None:
+            expression = QQmlExpression(context, item, text)
+            expression.setObjectName(text)
+            expression.setParent(item)  # said so, not in the constructor: there Python still deletes it after the call
+        expression.clearError()
+        value = expression.evaluate()
         return value[0] if isinstance(value, tuple) else value
 
     def may_be_armed(self) -> bool:
@@ -413,11 +440,68 @@ class Driver:
             # The same button also repeats a failed update of the camera, or leads to one.
             if item.property("mode") != "fly" or item.property("waitsUpdate") is not False:
                 return "ця кнопка зараз веде до оновлення камери: його робить лише людина"
+        elif name == rules.STREAM or rules.is_preset(name):
+            return self._why_no_preset(item, name)
         elif name != rules.LEAVE or self.page() == rules.SETUP:
             return ""
         elif self._motors(self.qml("devicesModel.activeId")) is not False:
             return "камера цього польоту не підтверджує, що мотори вимкнено: із польоту виходить людина"
         return RADIO_HERE if self._radio(look) else ""
+
+    def _why_no_preset(self, item, name) -> str:
+        """The same for the list of presets and the row that opens it."""
+        if self.qml("w.readOnly") is not False:
+            return "цією камерою керує інша станція: її пресет звідси не змінюють"
+        if name == rules.STREAM:
+            return ""
+        if not any(p.objectName() == rules.PRESET_MENU and p.property("channel") == 0 for p, _ in self.popups()):
+            return "це список іншої камери: тестовий режим змінює пресет лише камери 1"
+        if item.property("off") is not False:
+            return "цей пресет камері недоступний"
+        if not self._preset_now():
+            return (
+                "зараз у камери власні значення людини (− / +) або пресет не обрано: після перевірки їх не повернути. "
+                "Хай людина спершу обере пресет"
+            )
+        if self._motors(self.qml("devicesModel.activeId")) is not False:
+            return "камера цього польоту не підтверджує, що мотори вимкнено: пресет змінює людина"
+        return ""
+
+    def _preset_now(self) -> str:
+        """The line that puts back what is set now; "" = none does: the values are a person's own (− / +) or nothing is
+        chosen («Як у камері»)."""
+        presets = self.rt.video_preset_runtime
+        if presets._camera().get("own"):
+            return ""
+        if presets.auto:
+            return "flightBarPresetAuto" + ("2" if presets.autoMode == 2 else "")
+        return f"flightBarPreset{presets.activeKey}" if presets._preset(presets.activeKey) else ""
+
+    def _preset_before(self) -> str:
+        """What a person had set when this check began. A check begins with the first press and ends when that preset is
+        back, or when a person sets something else: what they set is then the one to put back."""
+        self._a_person_set()
+        check = self._checks.get(self.rt.video_preset_runtime._device_id())
+        return check["before"] if check else self._preset_now()
+
+    def _a_person_set(self):
+        """At every change of the presets: what the test mode did not set itself ends the check."""
+        camera = self.rt.video_preset_runtime._device_id()
+        if camera in self._checks and self._preset_now() not in self._checks[camera]["set"]:
+            self._note_check(camera, "")
+
+    def _note_check(self, camera, before, *done):
+        """Kept on the disk too: a trial started again in the middle of a check knows what to put back."""
+        self._checks.pop(camera, None)
+        if set(done) - {before}:
+            self._checks[camera] = {"before": before, "set": done}
+        if self._checks_file is not None:
+            write_json_atomic(self._checks_file, self._checks)
+
+    def _may_press(self, where, name) -> bool:
+        if rules.may_press(where, name):
+            return True
+        return where == rules.PRESET_MENU and rules.is_preset(name) and name == self._preset_before()
 
     def _press_point(self, target, clip) -> QPointF:
         """The middle of the part that takes the press: the control itself, or the line of a row that unfolds."""
@@ -451,7 +535,7 @@ class Driver:
         found = [(item, clip) for item, clip in self.visible() if item.objectName() == name]
         if not found:
             raise Refused(f"«{name}» зараз не показано")
-        allowed = [pair for pair in found if rules.may_press(self.where(pair[0], popups), name)]
+        allowed = [pair for pair in found if self._may_press(self.where(pair[0], popups), name)]
         if not allowed:
             raise Refused(f"«{name}» не в переліку дозволених")
         if number is None and len(allowed) > 1:
@@ -469,12 +553,21 @@ class Driver:
             raise Refused(why)
         if name == rules.FLY:
             return self._fly(self._camera_of(target))
+        if rules.is_preset(name):
+            before = self._preset_before()
+            camera = self.rt.video_preset_runtime._device_id()
+            # Before the press: the program may end in the middle of it.
+            self._note_check(camera, before, self._preset_now(), name)
+            self._click(point)
+            # And what came of it: a press that did nothing is not the test mode's choice.
+            self._note_check(camera, before, self._preset_now())
+            # What the station names now: a camera that takes no presets leaves it as it was.
+            return {"pressed": name, "before": before, "now": self.qml("videoPresets.shortLabelFor(0)")}
         self._click(point)
         return {"pressed": name}
 
     def _camera_of(self, button) -> str:
-        value = QQmlExpression(QQmlEngine.contextForObject(button), button, "cameraCell.cameraId").evaluate()
-        value = value[0] if isinstance(value, tuple) else value
+        value = self._inside(button, "cameraCell.cameraId", QQmlEngine.contextForObject(button))
         if not isinstance(value, str) or not value:
             raise Refused("не видно, чия це кнопка")
         return value
@@ -609,7 +702,7 @@ class Driver:
         self._reachable(item, popups)
         if popup.property("modal") and not self._policy(popup) & CLOSE_ON_ESCAPE:
             raise Refused(f"«{name}» зараз зайняте: його закривають лише власні кнопки")
-        QQmlExpression(self.context, popup, "close()").evaluate()
+        self._inside(popup, "close()", self.context)
         return self._gone(popup, {"closed": name})
 
     def _gone(self, popup, answer) -> Later:
@@ -637,9 +730,7 @@ class Driver:
         return later
 
     def _policy(self, popup) -> int:
-        value = QQmlExpression(self.context, popup, "Number(closePolicy)").evaluate()
-        value = value[0] if isinstance(value, tuple) else value
-        return int(value or 0)
+        return int(self._inside(popup, "Number(closePolicy)", self.context) or 0)
 
     def escape(self):
         self._free()
@@ -651,7 +742,7 @@ class Driver:
                 # What Qt itself does on the key (QQuickPopup::keyPressEvent). A key sent to the window's item did nothing
                 # while the station was not the active program: its windows have no focus then.
                 dialog = popup.metaObject().indexOfMethod("reject()") >= 0
-                QQmlExpression(self.context, popup, "reject()" if dialog else "close()").evaluate()
+                self._inside(popup, "reject()" if dialog else "close()", self.context)
                 return self._gone(popup, {"escape": popup.objectName()})
             if popup.property("modal"):
                 raise Refused(f"«{popup.objectName()}» Escape не закриває")
@@ -769,7 +860,7 @@ class Driver:
             text = item.property(prop) if _has(item, prop) else ""
             text = text if isinstance(text, str) else ""
             where = self.where(item, popups) if name else ""
-            allowed = bool(name) and rules.may_press(where, name) and not self._why_not(item, name)
+            allowed = bool(name) and self._may_press(where, name) and not self._why_not(item, name)
             button = _own_button(item)
             if not text and not allowed and not (name and button):
                 continue
@@ -810,7 +901,7 @@ class Driver:
         waiting = [True]
 
         def drawn():
-            QTimer.singleShot(0, lambda: self._frames.pop(key, None))  # not inside its own signal
+            QTimer.singleShot(0, root, lambda: self._frames.pop(key, None))  # not inside its own signal
             if not waiting:  # too late: refused already
                 return
             waiting.clear()

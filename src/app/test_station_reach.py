@@ -495,6 +495,17 @@ def test_no_test_packet_in_flight_or_without_a_listener():
     assert calls == []
 
 
+def test_no_test_packet_from_a_camera_another_station_flies():
+    calls, alone = [], [True]
+    reach, conns, _ = runtime(FakeIgd(), sender(calls=calls))
+    conns.leave_alone = lambda device_id: alone[0]
+    reach.tick()
+    assert calls == []
+    alone[0] = False
+    reach.tick()
+    assert len(calls) == 1
+
+
 def test_video_arriving_is_a_proof_too():
     reach, conns, _ = runtime(FakeIgd(external="100.71.4.9"))
     reach.tick()

@@ -28,13 +28,17 @@ def is_ours(release: dict) -> bool:
     return str(release.get("BUILD_OPTION", "")).lower() == OURS and bool(release.get("UHYLIANT_VERSION"))
 
 
-def env_command(public_keys, device_id: str) -> str:
+def env_command(public_keys, device_id: str, sensor: str = "") -> str:
     """Camera command (run on the old firmware just before sysupgrade): the boot environment our image reads at its
-    first start. Raises ValueError for a key or id that could break the command."""
+    first start. sensor: also the driver it starts (camera_sensor.to_correct). Raises ValueError for a key, id or
+    sensor that could break the command."""
     keys = station_ssh_key.env_keys(public_keys)
     if not _ID.fullmatch(str(device_id or "")):
         raise ValueError("bad device id")
+    if sensor and not sensor.isalnum():
+        raise ValueError("bad sensor")
     return (
         f"fw_setenv uh_keys '{keys}' && fw_setenv uh_id '{device_id}'"
         f" && [ \"$(fw_printenv -n uh_keys)\" = '{keys}' ]"
+        + (f' && fw_setenv sensor {sensor} && [ "$(fw_printenv -n sensor)" = {sensor} ]' if sensor else "")
     )

@@ -235,6 +235,7 @@ class CameraHome(QObject):
                         "Ця камера вже у вашому акаунті: «%s»." % names[sid],
                         "Відкрийте цей сервер у «Сервери» — камера там.",
                         "видаліть її на тому сервері",
+                        "Ваш сервер «%s»" % names[sid],
                     )
         if keys & set(homes.get("owned") or ()):
             # In no group and on no server any more (deleted, or taken out of the group): it is free to be flashed.
@@ -250,15 +251,17 @@ class CameraHome(QObject):
             if here
             else "Відкрийте цю групу в «Сервери» — камера там."
         )
-        return self._made(camera["me"], "%s у вашій групі «%s»." % (whose, name), how, "приберіть її з групи")
+        short = "Група «%s»" % name + ("" if camera["me"] or not camera["by"] else " · камера пілота " + camera["by"])
+        return self._made(camera["me"], "%s у вашій групі «%s»." % (whose, name), how, "приберіть її з групи", short)
 
     @staticmethod
-    def _made(mine, text, how, free):
+    def _made(mine, text, how, free, short=""):
         again = "Прошити її наново: %s або «Прошити через адаптер»." % free
         return {
             "mine": mine,
             "title": "Знайдено вашу камеру" if mine else "Знайдено камеру групи",
             "where": text,
+            "short": short,  # the same in two words, for a row that says more («Пристрої»)
             "text": text + " Перепрошивати її не треба.",
             "why": "%s Станція її не перепрошиває. %s %s" % (text, how, again),
             "access": "%s %s" % (text, how),

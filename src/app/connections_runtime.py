@@ -71,9 +71,10 @@ SETUP_STARTING_FAST_S = 40.0
 # Another station is named as the camera's pilot (camera_setup «foreign»): after a power-on the agent names the former one
 # for its first 20 s, and a handover may come while the write is on its way. Tried again soon for the same first 40 s.
 SETUP_FOREIGN_RETRY_S = 5.0
+SETUP_YOUNG_S = 60.0  # a camera up for less may still name its former pilot
 SETUP_LABELS = {
     "starting": "камера запускає відео",
-    "no-access": "потрібен пароль камери",
+    "no-access": "станція не може увійти на камеру",
     "unsafe": "ключ камери змінився",
     "failed": "камера не налаштувалась",
     "foreign": "камерою керує інша станція",
@@ -187,6 +188,15 @@ class ConnectionsRuntime(QObject):
         # camera_agent.video_mine: another station of the group flies this camera, its video is never pointed here
         # (owner 2026-12-11, «А»: one pilot; the others never take the drone's video away from it by opening the camera).
         self.video_owner = None
+        # camera_agent.leave_alone: on the home screen no login to a camera another station flies, nor right after the
+        # start, until the group has said who flies.
+        self.leave_alone = lambda device_id: False
+        # The same from memory alone, for what is looked at many times a second: flown, or the camera is being asked.
+        self.flown_by_other = lambda device_id: self.leave_alone(device_id)
+        self.being_asked = lambda device_id: False
+        self.listed_elsewhere = lambda device_id: False  # … open here or not: the group says another station flies it
+        self._left_alone: set[str] = set()  # cameras whose video's address waits for that
+        self._opened = ""  # the camera open in the flight screen at the last look
         self._publicRead.connect(self._apply_public)
         # «IPv6» in «Зв’язок» (owner, 2026-12-05): only shows whether a direct path could work.
         import ipv6_check as _ipv6
@@ -207,6 +217,7 @@ class ConnectionsRuntime(QObject):
         # Pushed video passes through the station on its way to the player (see rtp_relay).
         self._relay_factory = relay
         self._relays: dict[str, object] = {}
+        self.port_keeper = 0  # a video port another station of this PC keeps for its own flight (video_port_desk)
         self._port_told: dict[str, str] = {}  # what the journal of this flight knows of the video's port
         self._camera_inspect = camera_inspect
         self._camera_inspect_close = camera_inspect_close
@@ -280,6 +291,7 @@ class ConnectionsRuntime(QObject):
         self._auto_timer = QTimer(self)
         self._auto_timer.setInterval(link_auto.AUTO_TICK_MS)
         self._auto_timer.timeout.connect(self.auto_tick)
+        self._built_cameras = None  # the same without which one flies (_devices_changed)
         self._built_from = None  # the list of cameras the statuses were last made from (_streams_changed)
         for name, take in (("changed", self._devices_changed), ("streamsChanged", self._streams_changed)):
             signal = getattr(devices, name, None)
@@ -867,6 +879,7 @@ class ConnectionsRuntime(QObject):
     @Slot()
     def auto_tick(self):
         """Every AUTO_TICK_MS: watch the switches in progress and let «Авто» pick. Only memory is read (no IO)."""
+        self._look_again()
         now = self._clock()
         for device_id in list(self._statuses):
             self._watch_switch(device_id, now)
@@ -1245,7 +1258,12 @@ class ConnectionsRuntime(QObject):
     def _tell_video_port(self, device_id, port, held, relayed):
         """The flight's journal: at the opening of the video its port was another program's, or the relay did not start.
         The same is told once a flight, however often the video is opened. A port taken later is not seen here."""
-        if port in held:
+        if port in held and port == self.port_keeper:
+            text = (
+                f"Картинку цієї камери тримає інша станція FPV Uhyliant на цьому ПК (порт {port}): там триває політ або "
+                "дрон озброєний. Щоб відео було тут, закрийте ту станцію після посадки"
+            )
+        elif port in held:
             text = f"Порт відео {port} зайняла інша програма на цьому ПК: відео може не дійти до станції"
         elif not relayed:
             text = f"Відео з порту {port} йде без перевірки: втрати не рахуються, зіпсовані кадри не ховаються"
@@ -1321,8 +1339,20 @@ class ConnectionsRuntime(QObject):
 
     # --- internals -------------------------------------------------------------
     def _devices_changed(self):
+        """Opening and leaving a flight reads the cameras again and changes nothing here: then the screen is not told,
+        each ``changed`` counts every line of every camera anew."""
         self._built_from = getattr(self._devices, "items", None)
-        self._rebuild()
+        apart = ("active", "lastObservedAt", "lastSeenAddress")  # devices._TOLD_APART
+        cameras = [{k: v for k, v in x.items() if k not in apart} for x in self._devices.homeItems]
+        before = (self._built_cameras, self._shown())
+        self._built_cameras = cameras
+        self._rebuild(tell=False)
+        if before != (cameras, self._shown()):
+            self.changed.emit()
+
+    def _shown(self):
+        statuses = {d: {kind: dict(entry) for kind, entry in s.items()} for d, s in self._statuses.items()}
+        return statuses, dict(self._selected), dict(self._unheard_until)
 
     def _streams_changed(self):
         """A change of the cameras comes as «changed» and «streamsChanged» in a row, from one reading of the list (every
@@ -1355,7 +1385,7 @@ class ConnectionsRuntime(QObject):
             return "не налаштовано"
         return "камеру ще не підготовлено"
 
-    def _rebuild(self):
+    def _rebuild(self, tell=True):
         statuses = {}
         for device in self._devices.homeItems:
             device_id = device.get("id", "")
@@ -1393,7 +1423,8 @@ class ConnectionsRuntime(QObject):
         self._selected = {k: v for k, v in self._selected.items() if k in statuses}
         self._update_push_statuses(emit=False)
         self._sync_listeners()
-        self.changed.emit()
+        if tell:
+            self.changed.emit()
 
     def forget(self, device_id):
         """A camera deleted from the archive: its addresses, push port and chosen connection go."""
@@ -1689,6 +1720,10 @@ class ConnectionsRuntime(QObject):
         owner = self.video_owner
         if callable(owner) and not owner(device_id):
             return
+        # A handover or a takeover (_urgent) goes first: the group's list may still name the former pilot.
+        if device_id not in self._urgent and self.listed_elsewhere(device_id):
+            self._left_alone.add(device_id)  # auto_tick comes back to it at once
+            return
         addresses = self._addresses.get(device_id, {})
         address, port = self._video_target(device_id)
         # In flight the station leaves the camera alone — unless its video is gone anyway: a camera of ours whose
@@ -1725,6 +1760,9 @@ class ConnectionsRuntime(QObject):
         wait = self._setup_wait(device_id, last.get("state"))
         if last.get("target") == target and since < wait and not restarted:
             return
+        if self.leave_alone(device_id):  # right before the login: the question may cost the camera one of its own
+            self._left_alone.add(device_id)
+            return
         self._setup_busy.add(device_id)
         self._setup[device_id] = {
             "state": "working",
@@ -1760,9 +1798,33 @@ class ConnectionsRuntime(QObject):
             return SETUP_UNREACHABLE_RETRY_S
         if state in ("starting", "foreign"):
             since = self._starting_since.get(device_id)
+            if state == "foreign" and not self._maybe_ours_soon(device_id):
+                return SETUP_RETRY_S
             if since is not None and self._clock() - since < SETUP_STARTING_FAST_S:
                 return SETUP_STARTING_RETRY_S if state == "starting" else SETUP_FOREIGN_RETRY_S
         return SETUP_RETRY_S
+
+    def _maybe_ours_soon(self, device_id) -> bool:
+        """The camera said another station has it. That passes within seconds only after the camera's own restart (its
+        agent names the former pilot at first), and only the camera open here cannot wait a minute for it; else that
+        station flies, and every look is a login on its camera."""
+        return device_id == self._active_id() or self._restarted_since(device_id, SETUP_YOUNG_S)
+
+    def _active_id(self) -> str:
+        return str(getattr(self._devices, "activeId", "") or "")
+
+    def _look_again(self):
+        """A camera left alone until now, or refused on the home screen and just opened: its video's address at once.
+        Looked at twice a second, so it never asks the camera itself: ``_auto_setup`` does, when it has to log in."""
+        held = lambda d: self.flown_by_other(d) or self.being_asked(d) or self.listed_elsewhere(d)  # noqa: E731
+        for device_id in [d for d in self._left_alone if not held(d)]:
+            self._left_alone.discard(device_id)
+            self._auto_setup(device_id)
+        opened, before = self._active_id(), self._opened
+        self._opened = opened
+        if opened and opened != before and self._setup.get(opened, {}).get("state") == "foreign":
+            self._starting_since[opened] = self._clock()
+            self._auto_setup(opened)
 
     def _retry_setup_soon(self, device_id, seconds):
         """The periodic check runs every 5 s: a quicker retry gets its own one-shot timer (the real station only)."""
@@ -1893,7 +1955,7 @@ class ConnectionsRuntime(QObject):
             # Our camera's agent answers: it has not restarted, what was read stays true (a full SSH login every 5 s
             # was the rest of the load on the owner's camera, 2026-12-08). Read again once a minute.
             every = OURS_INSPECT_EVERY_S
-        if self._clock() - at < every - 0.5:
+        if self._clock() - at < every - 0.5 or self.leave_alone(device_id):
             return
         self._inspect_busy.add(device_id)
         self._inspect_at[device_id] = (self._clock(), False)

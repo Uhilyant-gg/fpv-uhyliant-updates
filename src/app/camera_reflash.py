@@ -46,16 +46,19 @@ import camera_flash_backup
 import camera_identity
 import camera_journal
 import camera_refind
+import camera_sensor
 import camera_setup
 import firmware_pin
 import flash_mark
 import nor_layout as nl
 import own_firmware
 import upgrade_progress
+import who_flies
+from camera_sensor import COMMAND as SENSOR_COMMAND
+from camera_sensor import SENSOR
 from camera_touch import CameraTouch
 
 PLATFORM = "ssc30kq"  # the one chip a Uhiles image is pinned for today; never assumed for a camera (see chip_of)
-SENSOR = "imx335"
 # The camera's own word about its chip, asked on the camera right before anything is sent (audit 2.1.37: the chip was
 # taken as SSC30KQ when the search had not learned it, and a wrong chip's image can brick a board). U-Boot's «soc»
 # first, as camera_inspect reads it; ipcinfo may name only the family («ssc33x»), which proves nothing.
@@ -109,6 +112,8 @@ TEXT = {
     "chip": "Ця камера не SSC30KQ: прошивка по мережі для неї не підтримується. Скористайтеся адаптером.",
     "same": "На камері вже стоїть ця сама прошивка Uhiles {version}: нічого не записано, станція камеру не чіпала.",
     "chip-other": "Чип цієї камери — {chip}: прошивки Uhiles для нього немає, нічого не записано.",
+    "sensor-other": "Сенсор цієї камери — {sensor}: прошивка Uhiles поки лише для IMX335, нічого не записано. Якщо в "
+    "камері справді IMX335, прошийте її через адаптер або програматор; з іншим сенсором вона лишиться без відео.",
     "chip-unknown": "Станція не змогла визначити чип камери, тому нічого не записала: чужа прошивка може зіпсувати "
     "плату. Спробуйте ще раз або прошийте через адаптер.",
     "failed": "Не вдалося прошити камеру по мережі. Спробуйте ще раз або через адаптер.",
@@ -132,6 +137,9 @@ TEXT = {
     "більше немає. Вхід: користувач root, пароль задаєте самі на сторінці камери при першому вході. Ліцензія лишається "
     "за цією камерою: Uhiles можна поставити знову безкоштовно («Пристрої» → «Додати»).",
     "flying": "На цій камері зараз летять: прошивати не можна.",
+    "who-flies": "Перевіряю, чи ніхто зараз не летить на цій камері (після її ввімкнення до 2 хв)…",
+    "closed": "Вікно закрито до початку прошивання: на камері нічого не змінено.",
+    "flying-unknown": "Невідомо, чи ніхто зараз не летить на цій камері: прошивати поки не можна. Спробуйте ще раз за хвилину.",
     "write-one": camera_copies.TEXT["one-copy"],
     "ask-loader": camera_copies.TEXT["ask"],
     "leave-copies": camera_copies.TEXT["leave"],
@@ -140,6 +148,7 @@ TEXT = {
 PRESS = {
     "asks": {},
     "later": False,
+    "clear": None,
     "root": None,
     "copied": False,
     "saved": "",
@@ -148,6 +157,8 @@ PRESS = {
     "unanswered": False,
     "wrote": False,
     "writing": False,
+    "sensor": None,
+    "set": False,
 }
 STARTS = 6  # one update restarts the camera in between at most so often (camera_copies: the question, one copy again)
 
@@ -157,6 +168,23 @@ def chip_of(text) -> str:
     lines = str(text or "").strip().splitlines()
     value = lines[0].strip().lower() if lines else ""
     return value if re.fullmatch(r"[a-z0-9_.-]{2,32}", value) else ""
+
+
+def _sensor_left(press) -> str:
+    """Said when nothing was flashed and the camera's own setting could not be put back: the link was lost."""
+    if not press["set"]:
+        return ""
+    return f" Налаштування сенсора в ній виправлено на {SENSOR.upper()}, з яким вона працює: це їй не шкодить."
+
+
+def _sensor_of(press):
+    """What U-Boot's «sensor» is corrected to for Uhiles, "" = it stays as it is."""
+    return SENSOR if press["sensor"] is not None else ""
+
+
+def other_sensor(text) -> str:
+    """The sensor the camera works with (camera_sensor.of) when Uhiles is not built for it, else ""."""
+    return camera_sensor.other(camera_sensor.of(text))
 
 
 def partition_sizes(text: str) -> dict:
@@ -273,6 +301,15 @@ class CameraReflash(QObject):
         self._prepare_again = prepare_again
         # Never while this drone may be armed or somebody else flies the camera (camera_touch).
         self._touch = touch or CameraTouch(armed=armed, flown_by=flying)
+        # camera_agent.flown_by_other: ... one outside the group too, whether its drone is known armed or not.
+        self.flown_by_other = lambda device_id: False
+        # camera_agent.flown_unsure: ... only because the camera has just started: waited for, neither refused nor let go.
+        self.flown_unsure = lambda device_id: False
+        self._waits_lock = threading.Lock()
+        self._waits = {}  # device -> threading.Event: waits for the word with nothing begun on the camera, set = given up
+        self._given_up = set()  # devices whose flash was given up in that wait and has not ended yet (_finish)
+        # camera_agent.note_flown: ... as the camera's own note says in the login of the work; None = not known yet.
+        self.note_flown = lambda device_id, session, **_own: who_flies.says_flown(session, self._station())
         # The virtual camera's own test firmware (virtual_camera_link), official or ours: test_package(host, ours).
         self._test_package = test_package
         self._station = station  # this station's id on the cameras: its own files there (camera_copies.mine)
@@ -305,16 +342,81 @@ class CameraReflash(QObject):
     def busy(self, device_id) -> bool:
         return (self._states.get(device_id) or {}).get("state") == "working"
 
+    def writing(self) -> bool:
+        """Any camera is being flashed over the network now."""
+        return any(s.get("state") == "working" for s in list(self._states.values()))
+
     def _host(self, device_id, item) -> str:
         host = self._host_for(device_id) if self._host_for is not None else ""
         return host or str(item.get("host", "")).strip()
 
     def _refuses(self, device_id) -> bool:
-        why = self._touch.why(device_id)
+        why = self._touch.why(device_id) or ("flying" if self._known_flown(device_id) else "")
         if why:
             self._states[device_id] = {"state": "failed", "text": TEXT[why]}
             self.changed.emit()
         return bool(why)
+
+    def waiting(self, device_id) -> bool:
+        """The flash only waits for the word on who flies: nothing was begun on the camera."""
+        return device_id in self._waits
+
+    def give_up(self, device_id) -> bool:
+        """The window was closed during that wait: no flash then. → it was still a wait."""
+        with self._waits_lock:  # the wait ends in the flash's own thread: either it is still one, or the flash goes on
+            over = self._waits.get(device_id)
+            if over is not None:
+                over.set()
+                self._given_up.add(device_id)
+        return over is not None
+
+    def ending(self, device_id) -> bool:
+        """The flash was given up (give_up) and only ends now: nothing is written, a new one can start in a moment."""
+        return device_id in self._given_up
+
+    def _known_flown(self, device_id) -> bool:
+        return self.flown_by_other(device_id) and not self.flown_unsure(device_id)
+
+    def _flown_now(self, device_id, session, press) -> str:
+        """Right before the step that matters, in its own login: camera_touch's answer, then whether the camera's agent
+        has a pilot now (who_flies), whatever is known about the arm state. Not known yet is waited for, with the same
+        questions again each time."""
+        waited, over = [], threading.Event()
+        begun = press["later"] or press["unanswered"] or press["wrote"]
+
+        def ask():
+            if over.is_set():
+                return "closed"
+            why = self._touch.now(device_id, session)
+            if why or self._known_flown(device_id):
+                return why or "flying"
+            # After this press's own restart of the camera: how long ago it said clearly that nobody flies.
+            own = (
+                {"cleared_ago": self._clock() - press["clear"]} if press["later"] and press["clear"] is not None else {}
+            )
+            flown = self.note_flown(device_id, session, **own)
+            return None if flown is None else "flying" if flown else ""
+
+        def waiting():
+            if not waited:
+                waited.append(True)
+                if not begun:
+                    self._waits[device_id] = over
+                self._live.emit(device_id, {"text": TEXT["who-flies"], "percent": -1, "detail": ""})
+
+        pause = over.wait if self._sleep is time.sleep else self._sleep  # a closed window ends the wait at once
+        try:
+            why = who_flies.settle(ask, waiting, pause, self._clock)
+        finally:
+            with self._waits_lock:
+                self._waits.pop(device_id, None)
+        if over.is_set():  # ... closed while the last question was on its way
+            why = "closed"
+        if why == "":
+            press["clear"] = self._clock()
+        if waited and why == "":
+            self._live.emit(device_id, {"text": TEXT["send"], "percent": -1, "detail": ""})
+        return "flying-unknown" if why is None else why
 
     def start(self, device_id, keep=False, no_backup=False, *, ground):
         """Flash this camera from scratch with Uhiles (our pinned image). keep: «Оновити» — Uhiles again with the
@@ -461,9 +563,22 @@ class CameraReflash(QObject):
         # This press: asks = the boot loader was asked in it, or an update begun (camera_copies.Install: the question once,
         # one write at most); later = a step of it changed the camera already; root, saved = where the full copy of the
         # flash goes and went to; test = the virtual camera's own package; ground = the window said «на землі»;
+        # clear = when the camera last said clearly that nobody flies it (_flown_now);
         # unanswered = the loader restarted with the question and said nothing; wrote = an update was seen writing;
-        # writing = the one copy's write was started.
+        # writing = the one copy's write was started; sensor = U-Boot's own «sensor» when it is to be corrected
+        # (camera_sensor.to_correct); set = that was done.
         press = dict(PRESS, ground=bool(ground))
+
+        def give_back(address, back) -> str:
+            """Nothing was flashed: its own «sensor» again, with a new login. What the person is told if it did not go.
+            On a trial start the new firmware runs already, with the setting it needs."""
+            if back.get("state") == "trial" or back.get("refused") == camera_copies.ERRORS["trial"]:
+                return ""
+            if press["set"]:
+                creds = self._passwords.with_factory(address)
+                camera_setup.with_camera(address, creds, self._shell, lambda s: self._put_back(s, press) or {})
+            return _sensor_left(press)
+
         try:
             ours = bool(ours)
             test = self._test_package(host, ours)
@@ -501,17 +616,19 @@ class CameraReflash(QObject):
                 back = self._back(device_id, host, answer["text"], bool(asks), answer.get("log", ""))
                 if back.get("refused"):
                     self._marks.drop_pending(self._marks.pending_for(device_id))
-                    answer = {"state": "failed", "text": back["refused"]}
+                    text = back["refused"] + give_back(back.get("host") or host, back)
+                    answer = {"state": "failed", "text": text}
                     break
                 if answer["state"] == "lost":  # it goes on without the station: how it ended is the watch's to say
                     text = camera_copies.TEXT["late" if back.get("busy") else "back" if back else "lost"]
                     answer = {"state": "rebooting", "copies": asks, "log": answer["log"], "text": text}
                     break
                 if back.get("busy"):  # it answers and still works: no restart to wait for here
+                    # «sensor» stays corrected: the driver it runs with, and the update may still finish and need it
                     answer = {"state": "failed", "text": camera_copies.ERRORS["busy"]}
                     break
                 if not back:
-                    answer = {"state": "failed", "text": TEXT["not-back"]}
+                    answer = {"state": "failed", "text": TEXT["not-back"] + give_back(host, back)}
                     break
                 if asks and (back["state"] == "trial" or back["version"] == asks["to"]):
                     # no question's restart: the update itself, and the camera is back from it already
@@ -541,7 +658,12 @@ class CameraReflash(QObject):
             elif state == "no-backup":
                 result = {"state": "failed", "text": answer["text"], "backup": True}
             elif state in ("no-access", "unreachable"):
-                result = {"state": "failed", "text": TEXT[state], "adapter": state == "no-access"}
+                unwritten = " Нову прошивку не записано." if press["set"] and not press["wrote"] else ""
+                result = {
+                    "state": "failed",
+                    "text": TEXT[state] + unwritten + _sensor_left(press),
+                    "adapter": state == "no-access",
+                }
             elif answer.get("text"):
                 result = {"state": "failed", "text": answer["text"]}
                 if answer.get("adapter"):
@@ -591,7 +713,7 @@ class CameraReflash(QObject):
         return camera_copies.mine(PACKAGE, self._station()) if two else PACKAGE
 
     def _copy_first(self, session, device_id, press) -> str:
-        """The change to two copies is the one time the whole chip changes hands: before anything is written the old
+        """The change to two copies is the time the whole chip changes hands: before anything is written the old
         flash is on the PC, whole and checked. Why it is not, or ""."""
         if press["test"] or press["copied"]:
             return ""
@@ -602,12 +724,24 @@ class CameraReflash(QObject):
                 press["copied"] = True
                 return ""
             except camera_flash_backup.BackupError as error:
-                why = why or str(error)
+                lasting = not error.again and not self._never_copied(str(error))
+                why = str(error) if lasting else why or str(error)  # what the person can put right, over a lost read
                 if not error.again:
                     break
             except Exception as error:  # noqa: BLE001 - the link: the second try says the same
                 why = why or camera_flash_backup.TEXT["read-error"].format(why=type(error).__name__)
         return why
+
+    def _copy_of_one(self, session, device_id, press) -> str:
+        """The same before «Оновити» of a camera with one copy: nothing else brings its old firmware back. A camera whose
+        flash can never be copied is updated as it was before: it would stay on its old version for ever."""
+        why = self._copy_first(session, device_id, press)
+        return "" if self._never_copied(why) else why
+
+    @staticmethod
+    def _never_copied(why: str) -> bool:
+        words = camera_flash_backup.TEXT
+        return why.startswith((words["no-table"], words["layout"], words["too-big"].split("{")[0]))
 
     def _with_copies(self, session, device_id, host, macs, seen, tool, key_line, press) -> dict | None:
         """«Оновити» into the camera's second copy (camera_copies); None: this camera is updated in its one copy."""
@@ -646,7 +780,7 @@ class CameraReflash(QObject):
                 if why:
                     drop()
                     return {"state": "failed", "text": TEXT["backup-first"].format(why=why)}
-                why = self._touch.now(device_id, session)  # that took minutes: they may have taken off meanwhile
+                why = self._flown_now(device_id, session, press)  # that took minutes: they may have taken off meanwhile
                 if why:
                     drop()
                     return {"state": "failed", "text": TEXT[why]}
@@ -654,7 +788,8 @@ class CameraReflash(QObject):
                 if asked:
                     # Its settings go along; should they be lost, the camera still knows its station by these (as after
                     # a wipe).
-                    session.run(own_firmware.env_command([key_line], device_id))
+                    press["set"] = press["sensor"] is not None
+                    session.run(own_firmware.env_command([key_line], device_id, _sensor_of(press)))
         except Exception:  # noqa: BLE001 - the link, before the update began
             if _answers(session):
                 raise
@@ -677,12 +812,31 @@ class CameraReflash(QObject):
         something was written."""
         press["writing"] = False
         try:
-            return self._flash(session, *args)
+            answer = self._flash(session, *args)
         except Exception:  # noqa: BLE001 - the link; anything else is said as before
             if _answers(session):
+                if not press["writing"]:
+                    self._put_back(session, press)
                 raise
-            text = "write-lost" if press["writing"] else "send-lost" + ("-later" if press["later"] else "")
-            return {"state": "failed", "text": TEXT[text]}
+            if press["writing"]:  # it may be flashed
+                return {"state": "failed", "text": TEXT["write-lost"]}
+            text = TEXT["send-lost" + ("-later" if press["later"] else "")]
+            return {"state": "failed", "text": text + _sensor_left(press)}
+        if answer.get("state") == "failed":  # nothing was flashed, whichever step refused
+            self._put_back(session, press)
+            answer = dict(answer, text=answer["text"] + _sensor_left(press))
+        return answer
+
+    @staticmethod
+    def _put_back(session, press):
+        """U-Boot's «sensor» as the camera had it: it was corrected for Uhiles that did not come."""
+        if not press["set"]:
+            return
+        try:
+            code, _ = session.run(f"fw_setenv sensor {shlex.quote(press['sensor'])}")
+        except Exception:  # noqa: BLE001 - the link: no memory of it, _sensor_left says how the setting is
+            return
+        press["set"] = code != 0
 
     def _flash(
         self,
@@ -699,7 +853,7 @@ class CameraReflash(QObject):
     ):
         press = press if press is not None else dict(PRESS)
         later = "-later" if press["later"] else ""  # «нічого не змінено» is true only before the first restart
-        why = self._touch.now(device_id, session)  # the camera's own notes too: a station outside the group
+        why = self._flown_now(device_id, session, press)  # the camera's own notes too: a station outside the group
         if why:
             return {"state": "failed", "text": TEXT[why]}
         # The chip, from the camera itself: only the chip the image is built for is flashed, an unknown one never.
@@ -712,6 +866,12 @@ class CameraReflash(QObject):
                 return {"state": "failed", "text": TEXT["chip-other"].format(chip=chip.upper())}
             if known != PLATFORM:  # nothing or only the family here, and the search did not learn the chip either
                 return {"state": "failed", "text": TEXT["chip-unknown"], "adapter": True}
+        if not stock:  # the stock firmware takes any sensor of this chip
+            _, out = session.run(SENSOR_COMMAND)
+            if other_sensor(out):
+                return {"state": "failed", "text": TEXT["sensor-other"].format(sensor=camera_sensor.found(out))}
+            if press["sensor"] is None:  # a second try finds the corrected one
+                press["sensor"] = camera_sensor.to_correct(out)
         _, out = session.run(camera_identity.READ_COMMAND)
         seen = camera_identity.parse_read(out)
         macs = seen["macs"]
@@ -754,6 +914,10 @@ class CameraReflash(QObject):
                 return {"state": "failed", "text": TEXT["no-fit"]}
             keep = False  # an older sysupgrade's camera is never ours: flashed from scratch
         saved = ""
+        if backup is not None and keep and not two:
+            why = self._copy_of_one(session, device_id, press)
+            if why:
+                return {"state": "failed", "text": TEXT["backup-first"].format(why=why)}
         if backup is not None and not keep:
             # Before anything is written (owner, 2026-12-16): the whole old flash on the PC, checked by MD5; a copy that
             # fails stops here and the window asks («Прошити без копії» / «Скасувати»).
@@ -778,7 +942,7 @@ class CameraReflash(QObject):
             if str(out).strip() != _md5(data):
                 session.run("rm -f " + " ".join(p for p, _ in sent))
                 return {"state": "failed", "text": TEXT["corrupt"]}
-        why = self._touch.now(device_id, session)  # they may have taken off while the firmware was on its way
+        why = self._flown_now(device_id, session, press)  # they may have taken off while the firmware was on its way
         if why:
             session.run("rm -f " + " ".join(p for p, _ in sent))
             return {"state": "failed", "text": TEXT[why]}
@@ -786,6 +950,15 @@ class CameraReflash(QObject):
             answer = self._with_copies(session, device_id, host, macs, copies, two, key_line, press)
             if answer is not None:
                 return answer
+            if backup is not None:  # one copy after all, and it is written over
+                why = self._copy_of_one(session, device_id, press)
+                text = TEXT["backup-first"].format(why=why) if why else ""
+                if not why:
+                    why = self._flown_now(device_id, session, press)  # that took minutes, as above
+                    text = TEXT[why] if why else ""
+                if why:
+                    session.run(f"rm -f {PACKAGE}")
+                    return {"state": "failed", "text": text}
             later = "-later" if press["later"] else ""
         press["later"] = True  # the loader's settings from here on
         try:
@@ -797,7 +970,8 @@ class CameraReflash(QObject):
         # keeps its MAC when it has none of its own (camera_refind).
         if key_line:
             # Our image has no password: its first start takes the station's key and the id from U-Boot's settings.
-            code, _ = session.run(own_firmware.env_command([key_line], device_id))
+            press["set"] = press["sensor"] is not None
+            code, _ = session.run(own_firmware.env_command([key_line], device_id, _sensor_of(press)))
             if code != 0:
                 session.run("rm -f " + " ".join((PACKAGE, *(p for p, _ in sent))))
                 return {"state": "failed", "text": TEXT["env"]}
@@ -944,6 +1118,7 @@ class CameraReflash(QObject):
         return {"state": "failed", "text": TEXT["refused" + later] + _reason(log)}
 
     def _finish(self, device_id, result):
+        self._given_up.discard(device_id)
         self._states[device_id] = dict(result)
         camera_journal.restart_ends(device_id, clock=self._clock)
         if result.get("copies") and self.copies is not None:

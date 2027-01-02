@@ -12,6 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QSettings, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlEngine
+import shiboken6
 
 root = Path(sys.argv[1])
 db = root / 'FPV-Uhyliant' / 'station.db'
@@ -65,12 +66,13 @@ def one(window, name):
     return items[0]
 
 original_single_shot = QTimer.singleShot
-def single_shot(delay, callback):
+def single_shot(delay, *call):  # with or without the object it belongs to
+    callback = call[-1]
     name = getattr(callback, '__name__', '')
     if name == 'quit' and delay == 0:
         return
     if name != 'show_home':
-        return original_single_shot(delay, callback)
+        return original_single_shot(delay, *call)
     def verify():
         try:
             check()
@@ -148,6 +150,11 @@ def single_shot(delay, callback):
         app.processEvents()
         assert not one(window, 'cameraPrepareState').property('visible')
         assert fly.property('enabled')
+        # A flight opened and left, and the same news of the connections: the very same card stays, it is not built anew.
+        cameras = QQmlEngine.contextForObject(fly).contextProperty('devicesModel')
+        cameras.setActive('c1'); cameras.clearActive(); runtime.changed.emit()
+        app.processEvents()
+        assert shiboken6.isValid(fly) and one(window, 'cameraFly') == fly, (shiboken6.isValid(fly), 'the same cameras keep their cards')
         # Audit 2.1.48, A1: an added camera that refuses the station: the card offers a place for its password.
         prep._updates['c1'] = {'label': 'Uhiles'}; prep._driven.add('c1')  # it has to be prepared again…
         prep._states['c1'] = 'no-access'; prep.changed.emit()  # …and no password the station knows lets it in
@@ -156,6 +163,24 @@ def single_shot(delay, callback):
         assert line.property('visible') and line.property('text') == 'Ввести пароль ›', line.property('text')
         assert not line.property('truncated'), 'read whole on the card'
         assert line.property('asksPassword') is True and not fly.property('enabled')
+        # Fourth review of PR 1089: outdated, and a station outside the group flies it: «▶» opens it to watch; an old word =
+        # a press asks first, and the card says so meanwhile.
+        prep._driven.discard('c1')
+        for word in ('fresh', 'old'):
+            prep.flown_word = lambda d, word=word: word
+            prep.changed.emit()
+            app.processEvents()
+            assert fly.property('enabled') and fly.property('mode') == 'fly' and not fly.property('waitsUpdate'), word
+        prep.ask_who_flies = lambda d: True
+        assert prep.askFirst('c1')
+        app.processEvents()
+        assert not fly.property('enabled') and line.property('text') == 'Перевіряю прошивку…', line.property('text')
+        prep.flown_word = lambda d: ''
+        prep.flyer_told('c1')
+        app.processEvents()
+        prep._states['c1'] = 'needs-flash'; prep.changed.emit()
+        app.processEvents()
+        assert fly.property('waitsUpdate'), 'landed: the update first'
         prep._updates.pop('c1'); prep._driven.discard('c1')
         prep._states.pop('c1'); prep._settle('c1'); prep.changed.emit()
         app.processEvents()

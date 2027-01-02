@@ -23,7 +23,9 @@ import time
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+import armed_memory
 import cloud_api
+import group_in_air
 from gui_offload import Worker
 from json_store import read_json_dict, write_json_atomic
 from plain_names import plain_texts
@@ -74,6 +76,9 @@ TEXT = {
     'server mine': 'Ваш ПК — сервер цієї групи: поки в ній є інші люди, вийти не можна. '
     'Видалити групу для всіх може її власник.',
     'update': 'Цей ПК ще не може працювати з групою: увімкніть тунель станції (WireGuard) або оновіть станцію.',
+    # this PC could not say its mailbox and SSH key to the group: both are kept in the Windows key store
+    'key store': 'Станція не може зберегти чи прочитати свій ключ у сховищі паролів Windows, тому приєднатися не '
+    'вийшло.',
 }
 
 
@@ -83,6 +88,7 @@ LEAVE_TEXT = {
     'session': 'Нічого не змінено: спершу увійдіть у хмарний акаунт («Акаунт»), група живе в ньому.',
     'role': 'Нічого не змінено: у групи вже інший власник. Прочитайте запитання ще раз.',
     'flight': 'Почався політ. Після посадки натисніть ще раз.',
+    'silent': armed_memory.SILENT + '.',
     'server mine': 'Нічого не змінено: ваш ПК — сервер цієї групи, без нього вона не працює. '
     'Видалити групу для всіх може її власник.',
 }
@@ -158,11 +164,11 @@ class GroupClient(cloud_api.CloudClient):
 
 
 # --- what the hub does with the cloud's group (pure: tested without a hub) -----------------------------------------
-def hub_plan(group, on_hub, flying=(), applied_gen=0):
+def hub_plan(group, on_hub, flying=(), applied_gen=0, silent=()):
     """What the hub station changes so its member stations are the cloud group's.
 
     group: the cloud's view; on_hub: {node: member} of the hub now (group_server.station_nodes); flying: the stations
-    that hold a camera for a flight now. → {'add': [(node, wgKey, pilot, name)], 'remove': [node], 'wait': [node],
+    that hold a camera for a flight now; silent: last heard flying, not removed yet either (group_server). → {'add': [(node, wgKey, pilot, name)], 'remove': [node], 'wait': [node],
     'rotate': bool}: a station in flight is never removed and never gets another key (it waits), and the cameras get a
     new password when the cloud's passwordGen went up without a removal here (a member without a station on this hub
     left). A station's place belongs to its key: one whose node is not its key's is not taken, and of two members with
@@ -194,8 +200,9 @@ def hub_plan(group, on_hub, flying=(), applied_gen=0):
         )
     ]
     gone = sorted(n for n in on_hub if n not in wanted)
-    remove = [n for n in gone if n not in flying]
-    wait = held + [n for n in gone if n in flying]
+    stays = flying | set(silent or ())
+    remove = [n for n in gone if n not in stays]
+    wait = held + [n for n in gone if n in stays]
     gen = int((group or {}).get('passwordGen') or 0)
     return {
         'add': add,
@@ -444,16 +451,28 @@ def owner_callsign(group) -> str:
     return ''
 
 
+def said_all(said) -> bool:
+    """This PC's station says its SSH key and mailbox: the cloud gives the group only to a PC that said them."""
+    return bool(said.get('meet') and said.get('ssh'))
+
+
 class CloudJoin:
     """Joining a group by its cloud code (runs in a worker thread; the same interface as group_client.WireGuardJoin):
     the request goes to the cloud with this station's WireGuard key; the owner approves it on any of their
     stations; the hub station puts this one on the hub and the cloud tells it its address."""
 
-    def __init__(self, hub, client, session, sleep=time.sleep, station=None):
+    def __init__(self, hub, client, session, sleep=time.sleep, station=None, store_trouble=None):
         self.hub, self.client, self.session, self.sleep = hub, client, session, sleep
+        self.store_trouble = store_trouble  # () -> CloudAccount.store_trouble: why there is no session
         # () -> this PC's station as it says itself to a group (its SSH key, its mailbox): GroupRuntime.this_station
         self.station = station
         self.cancelled = False
+
+    def _said(self) -> dict:
+        try:
+            return dict(self.station() or {}) if callable(self.station) else {}
+        except Exception:  # noqa: BLE001 - no key store: said without it
+            return {}
 
     def run(self, code, profile, report, request_id=''):
         from group_client import no_wireguard_text
@@ -465,7 +484,9 @@ class CloudJoin:
             return {'status': 'failed'}
         session = self.session()
         if session is None:
-            report('failed', TEXT['session'])
+            # asked of the store itself: the station's keys are cached, and a new PC has no node yet
+            trouble = self.store_trouble() if callable(self.store_trouble) else ''
+            report('failed', TEXT['key store' if trouble == 'no store' else 'session'])
             return {'status': 'failed'}
         report('joining', 'Налаштовую WireGuard на цьому ПК (Windows може попросити дозвіл — натисніть «Так»)…')
         if self.hub is None or not self.hub.ensure_ready():
@@ -474,10 +495,13 @@ class CloudJoin:
         own_key = self.hub.own_key()
         node = wg_node(own_key)
         station = {'node': node, 'wgKey': own_key, 'name': str(profile.get('stationName') or '')[:40]}
-        try:
-            said = dict(self.station() or {}) if callable(self.station) else {}
-        except Exception:  # noqa: BLE001 - no key store: said without it
-            said = {}
+        said = self._said()
+        # this PC has no mailbox or SSH key to say: both are kept in the Windows key store
+        unread = said.get('node') == node and not said_all(said)
+
+        def why(error):
+            return TEXT['key store'] if unread and error == 'update' else text(error)
+
         if said.get('node') == node and said.get('wgKey') == own_key:
             # its SSH key and mailbox: the cloud gives the group only to a PC that said them
             station.update({k: said[k] for k in ('v', 'ssh', 'meet', 'acc') if said.get(k)})
@@ -501,7 +525,7 @@ class CloudJoin:
                     away = error.code == 'offline'
                     report('failed', TEXT['cloud off' if away else 'cloud no'])
                     return {'status': 'failed', 'error': 'offline' if away else 'busy'}
-                report('failed', text(error.code))
+                report('failed', why(error.code))
                 return {'status': 'failed'}
             gid = str(answer.get('id') or '')
             # «member»: this account is in the group already (another of its PCs): nobody has to agree
@@ -523,7 +547,7 @@ class CloudJoin:
                 elif error.code in PASSES:
                     say(last[0], TEXT[PASSES[error.code]])
                 elif error.code not in ('barred', 'station', 'update'):
-                    report('failed', text(error.code))  # signed out meanwhile, no such group: asking on is no use
+                    report('failed', why(error.code))  # signed out meanwhile, no such group: asking on is no use
                     return {'status': 'failed'}
                 if error.code == 'barred' and state in ('waiting', 'held'):
                     # the owner took off another PC of this account: this one's place is the owner's to give back
@@ -536,7 +560,7 @@ class CloudJoin:
                             begged = True
                         except cloud_api.CloudError as refusal:
                             if refusal.code not in PASSES:
-                                report('failed', text(refusal.code))
+                                report('failed', why(refusal.code))
                                 return {'status': 'failed'}
                             say(last[0], TEXT[PASSES[refusal.code]])
                     else:
@@ -544,10 +568,10 @@ class CloudJoin:
                     self.sleep(JOIN_POLL_S)
                     continue
                 if error.code in ('update', 'barred') or (error.code == 'station' and state == 'other'):
-                    report('failed', text(error.code if error.code != 'station' else 'update'))
+                    report('failed', why(error.code if error.code != 'station' else 'update'))
                     return {'status': 'failed'}
                 if error.code == 'station' and told:
-                    report('failed', text('update'))  # said, and still not known: this PC has no mailbox or SSH key
+                    report('failed', why('update'))  # said, and still not known
                     return {'status': 'failed'}
                 if error.code == 'station':
                     told = True
@@ -559,7 +583,7 @@ class CloudJoin:
                         )
                     except cloud_api.CloudError as refusal:
                         if refusal.code not in PASSES:
-                            report('failed', text(refusal.code))
+                            report('failed', why(refusal.code))
                             return {'status': 'failed'}
                         told = False  # it was not heard: said again
                         say(last[0], TEXT[PASSES[refusal.code]])
@@ -574,7 +598,7 @@ class CloudJoin:
                         self.client.act(session, gid, 'station', station)
                     except cloud_api.CloudError as refusal:
                         if refusal.code not in PASSES:
-                            report('failed', text(refusal.code))
+                            report('failed', why(refusal.code))
                             return {'status': 'failed'}
                         away = TEXT[PASSES[refusal.code]]
                 wg = member_wg(group, node)
@@ -1028,6 +1052,45 @@ class CloudGroup(QObject):
 
         self._background(lambda: self._client.read(session, gid), finish)
 
+    def read_now(self, gid):
+        """(the cloud's record of a group as it is now, the cloud's clock or None, why not read or ''). The record is {}
+        when there is no such group (or this account is not in it), None when the cloud did not say. Blocking: a worker
+        thread only."""
+        session, why = self._session(), ''
+        try:
+            group = self._client.read(session, gid)[1] if session is not None else None
+        except cloud_api.CloudError as error:
+            group, why = ({}, '') if error.code == 'not found' else (None, str(error.code))
+        except Exception:  # noqa: BLE001 - no clear answer
+            group = None
+        return group, getattr(self._client, 'clock', None), why or ('offline' if group is None else '')
+
+    def own_now(self, but=()):
+        """[(group id, record, the cloud's clock, why not read or '')] of the account's groups that stop or change hands with it: it
+        owns them, or a PC of its is their server; without those in ``but``. A group that the cloud does not read to this
+        PC (group_in_air.NOT_IN, TOO_OLD) has only its name, and is left out when the account is only a member there.
+        None: not all of them were read. Blocking, as above."""
+        session = self._session()
+        try:
+            rows = self._client.mine(session) if session is not None else None
+        except Exception:  # noqa: BLE001 - no clear answer
+            rows = None
+        if rows is None:
+            return None
+        found = []
+        for row in [row for row in rows if row.get('id') not in but]:
+            group, now, why = self.read_now(row.get('id'))
+            if why in (*group_in_air.NOT_IN, group_in_air.TOO_OLD):
+                if row.get('role') == 'owner':
+                    found.append((row.get('id'), {'name': row.get('name')}, now, why))
+                continue
+            if group is None:
+                return None
+            hub = group.get('hub') or {}
+            if group.get('role') == 'owner' or (hub.get('node') and hub.get('account') == group.get('me')):
+                found.append((row.get('id'), group, now, ''))
+        return found
+
     def leave_job(self, gid, action):
         """For a worker thread: this account leaves the group, or deletes it for everyone. '' when the cloud did it (or
         the account is not in the group any more), else why not: then nothing may change on this PC either."""
@@ -1054,7 +1117,7 @@ class CloudGroup(QObject):
         if not state.ready or wg is None or not (group or {}).get('members'):
             return applied_gen
         on_hub = state.station_nodes()
-        plan = hub_plan(group, on_hub, state.flying_nodes(), applied_gen)
+        plan = hub_plan(group, on_hub, state.flying_nodes(), applied_gen, state.silent_nodes())
         for node, key, pilot, name in plan['add']:
             state.admit_station(node, pilot, name, key)
         for node in plan['remove']:
@@ -1270,7 +1333,9 @@ class CloudGroup(QObject):
         self._background(lambda: self._client.create(session, name, callsign), finish)
 
     def joiner(self, hub):
-        return CloudJoin(hub, self._client, self._session, station=self.this_station)
+        # the session asked for is CloudAccount.current_session: the same object knows why there is none
+        trouble = getattr(getattr(self._session_of, '__self__', None), 'store_trouble', None)
+        return CloudJoin(hub, self._client, self._session, station=self.this_station, store_trouble=trouble)
 
     def shutdown(self):
         self._timer.stop()
