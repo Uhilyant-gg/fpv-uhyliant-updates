@@ -18,7 +18,6 @@ the new station, which waits for that lock (single_instance)."""
 
 from __future__ import annotations
 
-import json
 import os
 import sys
 import threading
@@ -27,8 +26,8 @@ import time
 RESTARTED_FROM = "UH_RESTARTED_FROM"  # the old process's pid, for the new one only
 WRITE_S = 2.0  # a disk that hangs must not hold the exit
 AGAIN_S = 1.0
-UP_S = 20.0  # less than the new station waits for this one (single_instance.OLD_STATION_S)
-UP = "qgui-application-begin"  # main(): everything is loaded, the lock comes next
+STEP_S = 1.0  # the most that one look counts for: a PC that slept meanwhile used none of the wait
+UP_S = 60.0  # a slow PC still loads; the new station that came to the lock is never kept waiting for this
 TELL_S = 60.0  # the window closes by itself: until then the station's files and data are held
 NOT_RESTARTED = "Станція не змогла перезапуститися. Натисніть «OK», зачекайте хвилину й відкрийте її самі."
 SM_SHUTTINGDOWN = 0x2000
@@ -140,60 +139,84 @@ def tell(text, box=message_box) -> None:
     window.join(TELL_S + 5)
 
 
-def has_come_up(path, old) -> bool:
-    """The station started in place of ``old`` has written that it is loaded. By ``restartedFrom``, not by its pid: a
-    venv's python.exe starts the real one as its child."""
-    try:
-        with open(path, "rb") as f:
-            f.seek(max(0, os.path.getsize(path) - 65536))
-            lines = f.read().splitlines()
-    except OSError:
-        return False
-    new = set()
-    for line in lines:
-        try:
-            row = json.loads(line)
-            if row["stage"] == "main-entry" and (row.get("detail") or {}).get("restartedFrom") == old:
-                new.add(row["pid"])
-            elif row["stage"] == UP and row["pid"] in new:
-                return True
-        except (ValueError, KeyError, TypeError, AttributeError):  # cut by the 64 KB, or still being written
-            continue
-    return False
-
-
-def ended_before_it_came_up(pid, path, wait_s=UP_S):
-    """The exit code of a new process that was gone before it came to the lock; None = it came up, or it still loads
-    after ``wait_s``, or nothing can be known. Costs the new station nothing: it loads meanwhile."""
-    if sys.platform != "win32":
-        return None
+def _kernel():
     import ctypes
     from ctypes import wintypes
 
-    synchronize_and_query, no_such_process = 0x100000 | 0x1000, 87
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.CreateEventW.restype = kernel.OpenEventW.restype = kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.CreateEventW.argtypes = ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR
+    kernel.OpenEventW.argtypes = wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR
     kernel.OpenProcess.argtypes = wintypes.DWORD, wintypes.BOOL, wintypes.DWORD
+    kernel.SetEvent.argtypes = kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
     kernel.WaitForSingleObject.argtypes = wintypes.HANDLE, wintypes.DWORD
     kernel.GetExitCodeProcess.argtypes = wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)
-    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
-    process = kernel.OpenProcess(synchronize_and_query, False, pid)
-    if not process:
-        gone = ctypes.get_last_error() == no_such_process
-        return -1 if gone and not has_come_up(path, os.getpid()) else None
+    return kernel
+
+
+def _sign(old) -> str:
+    return f"Local\\fpv-uhyliant-at-the-lock-{old}"
+
+
+def at_the_lock(old) -> None:
+    """The new station tells the old one that everything is loaded and only the lock is left. Windows carries it, not the
+    journal: a full disk or a held file must not hold the restart."""
+    if not old or sys.platform != "win32":
+        return
     try:
-        until = time.monotonic() + wait_s
-        while time.monotonic() < until:
-            ended = kernel.WaitForSingleObject(process, 100) == 0
-            if has_come_up(path, os.getpid()):
-                return None
-            if ended:
-                code = wintypes.DWORD()
-                kernel.GetExitCodeProcess(process, ctypes.byref(code))
-                return code.value
-        return None
-    finally:
-        kernel.CloseHandle(process)
+        kernel, modify = _kernel(), 2
+        sign = kernel.OpenEventW(modify, False, _sign(old))
+        if sign:
+            kernel.SetEvent(sign)
+            kernel.CloseHandle(sign)
+    except Exception:  # noqa: BLE001 - the old one is gone, or looks no more
+        pass
+
+
+class NewStation:
+    """What became of the process that takes this one's place. Made before it is started."""
+
+    def __init__(self):
+        self._kernel = self._sign = None
+        if sys.platform == "win32":
+            try:
+                self._kernel = _kernel()
+                self._sign = self._kernel.CreateEventW(None, True, False, _sign(os.getpid()))
+            except Exception:  # noqa: BLE001 - then nothing is known, as before
+                pass
+
+    def ended(self, pid, wait_s=UP_S, clock=time.monotonic):
+        """The exit code of a new process that was gone before it came to the lock; None = it came there, or still loads
+        after ``wait_s``, or nothing can be known. Costs the new station nothing: it loads meanwhile."""
+        if not self._sign:
+            return None
+        import ctypes
+        from ctypes import wintypes
+
+        kernel, synchronize_and_query, no_such_process = self._kernel, 0x100000 | 0x1000, 87
+
+        def came():
+            return kernel.WaitForSingleObject(self._sign, 0) == 0
+
+        process = kernel.OpenProcess(synchronize_and_query, False, pid)
+        if not process:
+            return -1 if ctypes.get_last_error() == no_such_process and not came() else None
+        try:
+            waited, before = 0.0, clock()
+            while waited < wait_s:
+                # asked before the sign: that may be the last thing it did
+                gone = kernel.WaitForSingleObject(process, 50) == 0
+                if came():
+                    return None
+                if gone:
+                    code = wintypes.DWORD()
+                    kernel.GetExitCodeProcess(process, ctypes.byref(code))
+                    return code.value
+                now = clock()
+                waited, before = waited + min(now - before, STEP_S), now
+            return None
+        finally:
+            kernel.CloseHandle(process)
 
 
 def start_again(args, harness, start=None, sleep=time.sleep, say=tell, ended=None) -> bool:
@@ -203,7 +226,7 @@ def start_again(args, harness, start=None, sleep=time.sleep, say=tell, ended=Non
     if start is None:
         from PySide6.QtCore import QProcess
 
-        start, ended = QProcess.startDetached, ended or ended_before_it_came_up
+        start, ended = QProcess.startDetached, ended or NewStation().ended
     os.environ[RESTARTED_FROM] = str(os.getpid())
     for attempt in (1, 2):
         try:
@@ -217,7 +240,7 @@ def start_again(args, harness, start=None, sleep=time.sleep, say=tell, ended=Non
         code = None
         if started and ended is not None:
             try:
-                code = ended(int(pid), harness.path)
+                code = ended(int(pid))
             except Exception:  # noqa: BLE001 - it was started, more is not known
                 pass
         if started and code is None:

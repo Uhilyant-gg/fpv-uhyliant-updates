@@ -293,7 +293,7 @@ harness = StartupHarness(folder / "startup-stages.jsonl", "new")
 old = station_exit.restarted_from()
 harness.mark("main-entry", detail={"restartedFrom": old})
 guard = SingleInstance(folder, sys.argv[2])
-harness.mark("qgui-application-begin")
+station_exit.at_the_lock(old)
 harness.mark("runs" if guard.acquire(after=old) else "already-running")
 guard.release()
 """
@@ -307,11 +307,7 @@ def test_the_new_station_waits_for_the_old_one_still_closing(tmp_path):
     while rows(path)[-1]["stage"] not in ("runs", "already-running") and time.monotonic() < until:
         time.sleep(0.1)
     lines = rows(path)
-    assert [r["stage"] for r in lines if r["stage"] not in ("main-entry", station_exit.UP)] == [
-        "restart-child",
-        "gone",
-        "runs",
-    ]
+    assert [r["stage"] for r in lines if r["stage"] != "main-entry"] == ["restart-child", "gone", "runs"]
     started, end = lines[0], lines[-1]
     entry = next(r for r in lines if r["stage"] == "main-entry")
     assert entry["pid"] == end["pid"] and entry["detail"]["restartedFrom"] == started["pid"]
@@ -349,36 +345,134 @@ def test_a_new_station_that_dies_while_it_starts_is_started_once_more(tmp_path):
 def test_when_no_new_station_comes_up_the_person_is_told(tmp_path):
     notes, said = journal(tmp_path), []
     fate = dict(start=lambda *_: (True, 77), sleep=lambda s: None, say=said.append)
-    assert not station_exit.start_again([], notes, ended=lambda pid, path: 3, **fate)
+    assert not station_exit.start_again([], notes, ended=lambda pid: 3, **fate)
     assert said == [station_exit.NOT_RESTARTED]
     assert [r["detail"].get("ended") for r in rows(notes.path)] == [None, 3, None, 3]
-    assert station_exit.start_again([], notes, ended=lambda pid, path: None, **fate) and len(said) == 1
+    assert station_exit.start_again([], notes, ended=lambda pid: None, **fate) and len(said) == 1
 
 
-def test_come_up_is_the_line_of_the_station_started_in_this_ones_place(tmp_path):
-    path = tmp_path / "startup-stages.jsonl"
-    assert not station_exit.has_come_up(path, 5)
+# A new station that starts, does what the test says, and dies or comes to the lock.
+def begun(what):
+    code = "import os, sys, time, station_exit; old = station_exit.restarted_from(); " + what
+    return subprocess.Popen(
+        [sys.executable, "-c", code], cwd=HERE, env={**os.environ, station_exit.RESTARTED_FROM: str(os.getpid())}
+    )
 
-    def line(pid, stage, **detail):
-        with path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps({"pid": pid, "stage": stage, "detail": detail or None}) + "\n")
 
-    line(5, "main-entry")
-    line(5, station_exit.UP)
-    line(8, "main-entry", restartedFrom=6)
-    line(8, station_exit.UP)
-    line(9, "main-entry", restartedFrom=5)
-    assert not station_exit.has_come_up(path, 5), "only begun: it still loads"
-    with path.open("a", encoding="utf-8") as f:
-        f.write("x" * 70000 + "\n")
-    line(9, "main-entry", restartedFrom=5)
-    line(9, station_exit.UP)
-    with path.open("a", encoding="utf-8") as f:
-        f.write('{"pid": 9, "sta')
-    assert station_exit.has_come_up(path, 5)
-    assert station_exit.UP_S < single_instance.OLD_STATION_S, "the new one still waits when this one stops looking"
-    marks = MAIN.index(f"harness.mark('{station_exit.UP}')")
-    assert marks < MAIN.index("one_station.acquire("), "written before the wait for the lock"
+only_windows = pytest.mark.skipif(sys.platform != "win32", reason="Windows carries the sign")
+
+
+@only_windows
+def test_the_old_station_sees_whether_the_new_one_came_to_the_lock():
+    for what, ended in (
+        ("os._exit(7)", 7),
+        ("station_exit.at_the_lock(old); os._exit(7)", None),
+        ("station_exit.at_the_lock(old); time.sleep(60)", None),
+    ):
+        look, new = station_exit.NewStation(), begun(what)
+        try:
+            began = time.monotonic()
+            assert look.ended(new.pid) == ended, what
+            assert time.monotonic() - began < 20, "a new one that came is not waited for"
+        finally:
+            new.kill()
+            new.wait()
+
+
+@only_windows
+def test_a_new_station_that_still_loads_is_neither_given_up_nor_started_twice():
+    """A slow PC: 20 s were not enough, and a death after them was not seen."""
+
+    class Kernel:
+        looks = 0
+
+        def OpenProcess(self, *_):
+            return 5
+
+        def WaitForSingleObject(self, handle, ms):
+            self.looks += handle == 5
+            clock[0] += ms / 1000
+            return 0 if handle == 5 and clock[0] >= dies else 0x102
+
+        def GetExitCodeProcess(self, *_):
+            return 1
+
+        def CloseHandle(self, *_):
+            return 1
+
+    clock, dies = [0.0], 35.0
+    look = station_exit.NewStation()
+    look._kernel, look._sign = Kernel(), 9
+    assert look.ended(77, clock=lambda: clock[0]) == 0, "seen also after 35 s"
+    clock, dies = [0.0], 1e9
+    look._kernel = Kernel()
+    assert look.ended(77, clock=lambda: clock[0]) is None, "it still loads: that is no failure"
+    assert station_exit.UP_S <= clock[0] < station_exit.UP_S + 2
+
+    slept = iter([0.0, 3600.0])  # the PC slept between two looks, then the new one died
+    clock, dies = [0.0], 3605.0
+    look._kernel = Kernel()
+
+    def after_sleep():
+        clock[0] += next(slept, 0.0)
+        return clock[0]
+
+    assert look.ended(77, clock=after_sleep) == 0, "the sleep used up the whole wait"
+
+
+@only_windows
+def test_a_journal_that_cannot_be_written_does_not_hold_the_restart(tmp_path, monkeypatch):
+    blocker = tmp_path / "file"
+    blocker.write_text("")
+    from PySide6.QtCore import QProcess
+
+    new = []
+
+    def start(program, args):
+        new.append(begun("station_exit.at_the_lock(old); time.sleep(60)"))
+        return True, new[-1].pid
+
+    monkeypatch.setattr(QProcess, "startDetached", start)
+    began = time.monotonic()
+    try:
+        assert station_exit.start_again([], StartupHarness(blocker / "startup-stages.jsonl", "x"), say=pytest.fail)
+        assert time.monotonic() - began < 12 and len(new) == 1
+    finally:
+        for process in new:
+            process.kill()
+            process.wait()
+
+
+def test_the_sign_is_given_directly_before_the_lock():
+    """A death in make_application (Qt's platform, the display driver) came after «loaded»: nobody was left."""
+    body = next(n for n in ast.parse(MAIN).body if isinstance(n, ast.FunctionDef) and n.name == "main").body
+    lock = next(i for i, n in enumerate(body) if isinstance(n, ast.If) and "one_station.acquire" in ast.unparse(n.test))
+    assert [ast.unparse(n) for n in body[lock - 2 : lock]] == [
+        "station_exit.at_the_lock(old_station)",
+        "TAKES_PLACE.clear()",
+    ]
+    assert MAIN.index("app = make_application()") < MAIN.index("station_exit.at_the_lock(")
+
+
+def test_a_restart_that_falls_before_the_lock_ends_at_once(monkeypatch):
+    """The packaged station's error window kept the process, and the old one waited for it in vain."""
+    ends, logs = [], []
+    monkeypatch.setattr(main, "end_process", ends.append)
+    monkeypatch.setattr(main, "log_startup", lambda: logs.append(1))
+    monkeypatch.setattr(main, "TAKES_PLACE", [])
+    main.fell_while_starting()
+    assert (ends, logs) == ([], [1]), "an ordinary start shows its error as before"
+    main.TAKES_PLACE.append(512)
+    main.fell_while_starting()
+    assert (ends, logs) == ([1], [1, 1])
+
+    def full():
+        raise OSError("disk full")
+
+    monkeypatch.setattr(main, "log_startup", full)
+    main.fell_while_starting()
+    assert ends == [1, 1]
+    assert "    except BaseException:\n        fell_while_starting()\n        raise" in MAIN
 
 
 def test_an_old_station_that_does_not_end_is_not_taken_for_an_open_one(tmp_path):

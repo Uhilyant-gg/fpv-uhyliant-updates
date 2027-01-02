@@ -79,6 +79,9 @@ def signal_smoke(path):
     )
 
 
+TAKES_PLACE = []  # the old station's pid while this start is a restart that has not come to the lock yet
+
+
 def log_startup():
     DATA.mkdir(parents=True, exist_ok=True)
     try:
@@ -538,6 +541,8 @@ def main():
         print(json.dumps(report, ensure_ascii=False, separators=(',', ':')))
         return 0 if report['status'] == 'accepted' else 1
     old_station = station_exit.restarted_from()  # this start is a restart: the process it takes the place of
+    if old_station:
+        TAKES_PLACE.append(old_station)
     harness.mark('main-entry', detail={'restartedFrom': old_station} if old_station else None)
     harness.mark('launch', detail={'phase': 'process-started'})
     code = run_check_mode(x, harness, here)
@@ -580,6 +585,8 @@ def main():
     from single_instance import SingleInstance
 
     one_station = SingleInstance(DATA)
+    station_exit.at_the_lock(old_station)  # directly before the lock: what dies earlier is started once more
+    TAKES_PLACE.clear()
     if not one_station.acquire(after=old_station):
         harness.mark('already-running')
         signal_and_go(x.startup_token)  # the launcher's start check: the station runs (the earlier one)
@@ -677,11 +684,22 @@ def main():
     return code
 
 
+def fell_while_starting():
+    """The packaged station shows an error in a window of its own and lives until somebody presses «OK»: the old station,
+    still there, would wait for that. So a restart that has not come to the lock ends at once and is made once more."""
+    try:
+        log_startup()
+    except OSError:  # the disk is full
+        pass
+    if TAKES_PLACE:
+        end_process(1)
+
+
 if __name__ == '__main__':
     try:
         raise SystemExit(main())
     except SystemExit:
         raise
     except BaseException:
-        log_startup()
+        fell_while_starting()
         raise
