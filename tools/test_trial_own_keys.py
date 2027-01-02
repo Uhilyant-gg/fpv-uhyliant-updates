@@ -155,3 +155,8 @@ def test_another_station_is_seen_in_whatever_case(monkeypatch):
     assert trial_driver._other_station() is False
     names.append("FPV-station-IVAN")
     assert trial_driver._other_station() is True
+
+
+def test_a_restart_of_the_trial_that_falls_while_starting_ends_at_once_too():
+    text = Path(trial_main.__file__).read_text(encoding="utf-8")
+    assert "    except BaseException:\n        station.fell_while_starting()\n        raise" in text

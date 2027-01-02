@@ -76,6 +76,39 @@ def test_guard_another_stations_agent(cam):
     assert cam.guard() == "foreign" and cam.guard(left=ID_A) == ""
 
 
+def test_guard_the_agents_own_word_comes_first(cam):
+    """Who its pilot is, the agent says at once; the session's owner is written over a later login of the new pilot's."""
+    cam.agent(21, STEERS)
+
+    def word(pilot, at=999):
+        cam.file("uhagent.armed", f"armed=u\nat={at}\nfly=1\npilot={pilot}\n")
+
+    a, b = {"me": ID_A, "name": "ПК А"}, {"me": ID_B, "name": "ПК Б"}
+    cam.file("uhagent.session", SESSION_A)
+    for control in (True, False):
+        word(ID_B)
+        assert cam.guard(**a, control=control) == cam.guard(**a, control=control, known="*") == "foreign", "B flies"
+        assert cam.guard(**b, control=control) == "", "B's own note was lost: still its agent"
+        for silent in (("",), (ID_B, 990)):
+            word(*silent)
+            assert cam.guard(**a, control=control) == "" and cam.guard(**b, control=control, known="*") == "foreign"
+    # Parked on the ground and silent for 10 s: the agent names its station for 20 s, another one may replace it already.
+    word(ID_A)
+    assert cam.guard(**b, left=ID_A) == "foreign", "not parked"
+    cam.file("uhagent.session", SESSION_A.replace("control=2", "control=0"))
+    assert cam.guard(**b, left=ID_A) == "" and cam.guard(**b) == "foreign"
+    # Stations without a secret of their own are all «0»: the name tells them apart.
+    cam.file("uhagent.session", "control=2\nowner_name=ПК А\n")
+    word("0")
+    assert cam.guard(me="0", name="ПК Б") == "foreign" and cam.guard(me="0", name="ПК А") == ""
+    for control in (True, False):  # started without Credential Manager, which works again: still this station's agent
+        assert cam.guard(**a, control=control) == "" and cam.guard(**b, control=control) == "foreign"
+    # An agent from before 2.1.54 says nothing of it: what the caller knew counts.
+    cam.file("uhagent.session", SESSION_A)
+    cam.file("uhagent.armed", "armed=0\nat=999\n")
+    assert cam.guard(**b, known="*") == "" and cam.guard(**b) == "foreign"
+
+
 def test_guard_without_credential_manager_names_count(cam):
     cam.file("uhagent.session", "control=0\nowner_name=ПК А\nstarted=40\n")
     cam.agent(21, STEERS)
@@ -127,3 +160,44 @@ def test_unpark_only_the_own_file(cam):
     assert cam.run(ca.unpark_command(ID_A))[0] == 0
     text = (cam.path / "tmp" / "uhagent.session").read_text(encoding="utf-8")
     assert "control=2" in text and "control=0" not in text and f"owner={ID_A}" in text
+
+
+@pytest.mark.parametrize("command", ("STOP", "PARK"))
+def test_stop_and_park_touch_only_this_stations_agent(cam, command):
+    """A station's login comes late: another one has the drone by now (its agent flies, or is just being put)."""
+    text = getattr(ca, command)
+    cam.agent(4999999, STEERS)
+    named = "control=2\nowner_name=ПК А\n"  # a station without a secret of its own
+
+    def done(me, name, session, pilot=None, at=999, claim=""):
+        for file, lines in (
+            ("uhagent.session", session),
+            ("uhagent.armed", "" if pilot is None else f"armed=u\nat={at}\nfly=1\npilot={pilot}\n"),
+            ("uhagent.claim", claim),
+        ):
+            (cam.path / "tmp" / file).unlink(missing_ok=True)
+            if lines:
+                cam.file(file, lines)
+        code, out = cam.run("kill() { echo killed $1; }; " + ca.own_agent_only(me, name) + text)
+        assert code == 0
+        left = cam.path / "tmp" / "uhagent.session"
+        touched = bool(session) and (not left.exists() or left.read_bytes() != session.encode())
+        assert ("killed 4999999" in out) == (touched and command == "STOP"), out
+        return touched
+
+    # No word of the agent (before 2.1.54, or a stale one): the session's owner.
+    for old in ({}, {"pilot": ID_B, "at": 900}, {"pilot": ""}):
+        assert done(ID_A, "ПК А", SESSION_A, **old) and done(ID_A, "інша назва", SESSION_A, **old)
+        assert not done(ID_B, "ПК Б", SESSION_A, **old)
+        assert not done(ID_B, "ПК А", SESSION_A, **old), "the same name, another station"
+        assert not done("0", "ПК А", SESSION_A, **old)
+        assert done("0", "ПК А", named, **old) and not done(ID_B, "ПК Б", named, **old)
+    # The agent says who its pilot is; the session names him only after a login of his own.
+    assert not done(ID_A, "ПК А", SESSION_A, pilot=ID_B), "the new pilot has not written his note yet"
+    assert done(ID_B, "ПК Б", SESSION_A, pilot=ID_B), "his note was lost: still his own agent"
+    assert done(ID_A, "ПК А", named, pilot="0") and not done(ID_B, "ПК Б", named, pilot="0"), "no secret at its start"
+    # Another station puts its agent there now: the word is the killed agent's.
+    other = f"at=990\nowner={ID_B}ПК Б\n"
+    assert not done(ID_A, "ПК А", SESSION_A, pilot=ID_A, claim=other)
+    assert done(ID_A, "ПК А", SESSION_A, pilot=ID_A, claim=other.replace("990", "900")), "long over"
+    assert done(ID_A, "ПК А", SESSION_A, pilot=ID_A, claim=f"at=990\nowner={ID_A}ПК А\n")

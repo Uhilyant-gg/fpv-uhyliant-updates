@@ -21,6 +21,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 SHOW = b"show\n"
 OLD_STATION_S = 30.0  # a restarted station waits this long for the one it takes the place of
 REFUSED_S = 2.0
+STEP_S = 1.0  # the most that one try counts for: a PC that slept meanwhile used none of the wait
 
 
 def server_name() -> str:
@@ -63,7 +64,10 @@ class SingleInstance(QObject):
         """``after``: the pid of the old station when this start is its restart. The old one holds the lock until its
         process is gone. Without the wait the new one took it for a running station and left at once (fault O2)."""
         if not self._lock.tryLock(500) and not (after and self._after(after, wait_s)):
-            self.answered = ask_to_show(self._name)
+            # An old station that does not end has no window any more, but Windows still takes the message for it: the
+            # new one left without a word, and the person had none (fault O2).
+            closing = bool(after) and self._lock.getLockInfo()[0] == after
+            self.answered = not closing and ask_to_show(self._name)
             return False
         QLocalServer.removeServer(self._name)  # a pipe left by a station that died
         self._server = QLocalServer(self)
@@ -73,18 +77,20 @@ class SingleInstance(QObject):
 
     def _after(self, old: int, wait_s: float) -> bool:
         """Only for the old station's own lock; the lock still decides, so there are never two on the same data."""
-        began = time.monotonic()
-        while time.monotonic() - began < wait_s:
+        waited, before = 0.0, time.monotonic()
+        while waited < wait_s:
             if self._lock.tryLock(250):
                 return True
             # Not «locked» but refused: the folder cannot be written, or for a moment the old file, already deleted, is
             # still open in an antivirus. Waiting longer changes nothing.
-            if self._lock.error() != QLockFile.LockError.LockFailedError and time.monotonic() - began > REFUSED_S:
+            if self._lock.error() != QLockFile.LockError.LockFailedError and waited > REFUSED_S:
                 return False
             info = self._lock.getLockInfo()  # (pid, computer, program); nothing while the file is not there
             if info and info[0] and info[0] != old:
                 return False  # another station was opened meanwhile
             time.sleep(0.05)
+            now = time.monotonic()
+            waited, before = waited + min(now - before, STEP_S), now
         return False
 
     def _on_connection(self):

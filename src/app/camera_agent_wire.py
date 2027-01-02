@@ -305,10 +305,37 @@ ROM_START = start_text(ROM_AGENT)  # the image's own agent, while /usr/bin/uhage
 # and without the controls; the station puts the port in once the camera has settled.
 _NO_FC_SED = "sed -i -e '/^port=/d' -e '/^baud=/d' -e '/^protocol=/d' -e 's/^control=.*/control=0/'"
 NO_FC = f"{_NO_FC_SED} {SESSION_NEXT} 2>/dev/null; {_NO_FC_SED} {CONF}"
-STOP = f"{KILL_AGENTS}; rm -f {CONF} {INIT} {PID_FILE} {SESSION} {SESSION_NEXT}; true"
+# Before it: own_agent_only, and the files of a start that broke off (camera_agent._drop_own_files: never another station's).
+STOP = f"{KILL_AGENTS}; rm -f {INIT} {PID_FILE} {SESSION}; true"
 # The station quits on the ground: its agent stays (status only); the camera's session says «no controls», so another
 # station may replace it once nobody talks to it any more (agent_guard). Taken back by its own station: unpark_command.
 PARK = f"[ -f {SESSION} ] && sed -i 's/^control=.*/control=0/' {SESSION}; true"
+
+
+def own_agent_only(me: str, name: str) -> str:
+    """Shell text before STOP or PARK, in the same command: it ends here, with nothing done, when the agent is another
+    station's by now. A slow login of a station that quits or opens another camera may reach this one after another
+    station took the drone: that one's flying agent would be killed, or marked as parked.
+
+    The agent's own word comes first (it names its pilot the moment that changes; 2.1.54); the new pilot writes the
+    session's owner over a login of its own, maybe seconds later. Without a fresh word the session's owner counts.
+    Nothing either while another station is putting its agent there (CLAIM): the word is the killed agent's for a moment."""
+    import shlex
+
+    from camera_outgoing import PILOT_FRESH_S, PILOT_NOTE
+
+    return (
+        f"uh_own={shlex.quote(me)}; uh_name={shlex.quote(name)}; "
+        'uh_v() { sed -n "s/^$1=//p" "$2" 2>/dev/null | tail -n 1; }; '
+        f"uh_p=$(uh_v pilot {PILOT_NOTE}); uh_t=$(uh_v at {PILOT_NOTE}); uh_now=$(cut -d. -f1 /proc/uptime); "
+        f"uh_o=$(uh_v owner {CLAIM}); uh_c=$(uh_v at {CLAIM}); "
+        '[ "$uh_p" = 0 ] && uh_p=; '  # a station without a secret of its own: the session's name tells which one
+        f'[ -z "$uh_o" ] || [ "$uh_o" = "$uh_own$uh_name" ] || [ $((uh_now - ${{uh_c:-0}})) -gt {CLAIM_S} ] || exit 0; '
+        f'if [ -n "$uh_p" ] && [ $((uh_now - ${{uh_t:-0}})) -le {PILOT_FRESH_S} ]; then [ "$uh_p" = "$uh_own" ] || exit 0; '
+        f"else uh_o=$(uh_v owner {SESSION}); uh_n=$(uh_v owner_name {SESSION}); "
+        '[ -z "$uh_o$uh_n" ] || [ "$uh_o" = "$uh_own" ] || [ -z "$uh_o" -a "$uh_n" = "$uh_name" ] || exit 0; fi; '
+    )
+
 
 # Every station's own note on the camera (camera_guard: is its drone armed), one file a station; the single old file is
 # what stations up to 2.1.48 write. Only a note this young counts (the firmware's own rule too).
@@ -324,14 +351,18 @@ def agent_guard(me: str, name: str, control: bool, left: str = "", known: str = 
     F2: what the camera said in an earlier login no longer counts). It ends the command (GUARD_REFUSED, «uh_refused=…»):
 
     * foreign: an agent runs there that another station started. Except ``left``: that station's own agent, still marked
-      as parked on the ground, whose station has been silent (the caller saw that); ``known`` ("*" = whoever): this
-      station is that agent's pilot by now, only the note about it was lost;
+      as parked on the ground, whose station has been silent (the caller saw that). The agent's own word counts first
+      (PILOT_NOTE: it names its pilot at once; the session's owner is written over a login of the new pilot's, and what
+      the caller knew is as old as this login). ``known`` ("*" = whoever): this station was told to be that agent's pilot
+      and the note about it may be lost; only for an agent that says no such word (before 2.1.54);
     * armed: another station's fresh note says its drone is armed;
     * starting: another station is starting its agent there right now.
 
     control=True (this station's own controls come back after a camera restart in flight) looks only at agents that may
     steer: the image's own agent steers nothing, and a reader's note says «armed» about this very flight."""
     import shlex
+
+    from camera_outgoing import PILOT_FRESH_S, PILOT_NOTE
 
     head = " ".join(
         f"{k}={shlex.quote(v)}"
@@ -343,11 +374,17 @@ def agent_guard(me: str, name: str, control: bool, left: str = "", known: str = 
         'uh_v() { sed -n "s/^$1=//p" "$2" 2>/dev/null | tail -n 1; }; '
         "uh_young() { case \"$1\" in ''|*[!0-9]*) return 1;; esac; [ $((uh_now - $1)) -le $2 ]; }; "
         "uh_now=$(cut -d. -f1 /proc/uptime); "
-        f'if [ -n "$({STEERING_PIDS if control else AGENT_PIDS})" ] && [ "$uh_known" != "*" ]; then '
+        f'if [ -n "$({STEERING_PIDS if control else AGENT_PIDS})" ]; then '
+        f"uh_p=$(uh_v pilot {PILOT_NOTE}); uh_young \"$(uh_v at {PILOT_NOTE})\" {PILOT_FRESH_S} || uh_p=; "
+        '[ "$uh_p" = 0 ] && uh_p=; '  # a station without a secret of its own: the session's name tells which one
+        f"grep -q '^pilot=' {PILOT_NOTE} 2>/dev/null && uh_known=; "
+        f'if [ -n "$uh_p" ] && [ "$uh_p" != "$uh_me" ]; then '
+        f'[ "$uh_p" = "$uh_left" ] && [ "$(uh_v control {SESSION})" = 0 ] || uh_no foreign; '
+        'elif [ -z "$uh_p" ] && [ "$uh_known" != "*" ]; then '
         f"uh_o=$(uh_v owner {SESSION}); uh_n=$(uh_v owner_name {SESSION}); uh_w=${{uh_o:-$uh_n}}; "
         'if [ -n "$uh_w" ] && [ "$uh_o" != "$uh_me" ] && { [ -n "$uh_o" ] || [ "$uh_n" != "$uh_name" ]; } '
         '&& [ "$uh_w" != "$uh_known" ]; then '
-        f'[ "$uh_w" = "$uh_left" ] && [ "$(uh_v control {SESSION})" = 0 ] || uh_no foreign; fi; fi; '
+        f'[ "$uh_w" = "$uh_left" ] && [ "$(uh_v control {SESSION})" = 0 ] || uh_no foreign; fi; fi; fi; '
     )
     if not control:
         text += (

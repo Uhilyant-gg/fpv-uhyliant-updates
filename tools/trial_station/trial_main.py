@@ -148,5 +148,5 @@ if __name__ == "__main__":
     except SystemExit:
         raise
     except BaseException:
-        station.log_startup()
+        station.fell_while_starting()
         raise

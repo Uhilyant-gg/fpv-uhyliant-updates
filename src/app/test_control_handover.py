@@ -1208,7 +1208,7 @@ class CamShell(Shell):
             fly = int(agent.armed is None and agent.steered)
             note = f"w_armed={agent.arm_word()}\nw_at={now}\nw_fly={fly}\nw_pilot={agent.pilot if heard else ''}\n"
             return (0, f"w_now={now}\n{ours}{note}" + ("w_paused=1\n" if agent.home else ""))
-        if command == ca.PARK:
+        if command.endswith(ca.PARK):
             world.session_file = re.sub(r"(?m)^control=.*$", "control=0", world.session_file)
             return (0, "")
         if command.startswith("uh_unpark="):
@@ -1219,6 +1219,10 @@ class CamShell(Shell):
         if command.startswith("uh_me="):  # the guard before a start (its real text: test_agent_guard_shell.py)
             said = dict(x.split("=", 1) for x in shlex.split(command.split(";", 1)[0]))
             owner = world.said("owner")
+            if world.agent is not None and world.agent.says_who:  # its own word counts before the session's note
+                pilot = world.agent.pilot if world.agent.pilot != "0" else ""  # «0»: the session's name tells which one
+                heard = pilot and world.now - world.agent.slots[pilot]["heard"] < ca.TAKEOVER_S
+                owner, said["uh_known"] = (pilot if heard else owner), ""
             if world.agent is not None and owner and owner != said["uh_me"] and said["uh_known"] != "*":
                 if owner != said["uh_left"] or world.said("control") != "0":
                     return (ca.GUARD_REFUSED, "uh_refused=foreign\n")
@@ -1507,6 +1511,65 @@ def home(a):
 def turn(station_):
     station_._ask_status()
     station_._read_answers()
+
+
+@pytest.mark.parametrize("taken", (False, True))
+def test_a_late_stop_never_reaches_the_new_pilots_agent(tmp_path, taken):
+    """A on its home screen opens another camera; its login to this one is slow. B opens its flight here meanwhile: the
+    agent is B's at once, the camera's note names it only after B's own login."""
+    from test_agent_guard_shell import SH, STEERS, Cam
+
+    if not SH:
+        pytest.skip("no sh")
+    world, (a, shell_a, _), (b, *_) = pilot_and_reader(tmp_path)
+    home(a)
+    late = []
+    a._run = lambda work, *_: late.append(work)
+    b._run = lambda *_: None  # B's note is not written yet
+    a._devices.activeId = "other"
+    shell_a.ran.clear()
+    for _ in range(4):
+        a._off_done()
+        a._ask_status()
+    b._devices.activeId = "cam"
+    b._open_at = -1e9
+    if taken:
+        turn(b)
+        turn(b)
+    assert world.agent.pilot == (b if taken else a)._me() and world.said("owner") == a._me()
+    for work in late:
+        work()
+    stops = [c for c in shell_a.ran if c.endswith(ca.STOP)]
+    assert len(stops) == 1
+    (tmp_path / "camera").mkdir()
+    cam = Cam(tmp_path / "camera")
+    cam.file("uhagent.session", world.session_file)
+    cam.file("uhagent.armed", f"armed=0\nat=1000\nfly=0\npilot={world.agent.pilot}\n")
+    cam.agent(4999999, STEERS)
+    _code, out = cam.run("kill() { echo killed $1; }; " + stops[0])
+    assert ("killed" in out) == (not taken) == (not (cam.path / "tmp" / "uhagent.session").exists())
+
+
+@pytest.mark.parametrize("taken", (False, True))
+def test_a_late_start_never_replaces_the_new_pilots_agent(tmp_path, taken):
+    """A on its home screen replaces its own agent (a newer build, the controller's port found); its login is slow. B
+    opens its flight meanwhile and is the pilot at once, its note not written yet."""
+    world, (a, shell_a, _), (b, *_) = pilot_and_reader(tmp_path)
+    home(a)
+    turn(a)
+    late, first = [], world.agent
+    a._run = lambda work, *_: late.append(work)
+    b._run = lambda *_: None
+    a._install(a._fc_link_now(), control=False, kill=True)
+    if taken:
+        b._devices.activeId = "cam"
+        b._open_at = -1e9
+        turn(b)
+        turn(b)
+    assert first.pilot == (b if taken else a)._me() and world.said("owner") == a._me() and late
+    for work in late:
+        work()
+    assert (world.agent is first) == taken
 
 
 def test_who_opens_the_flight_is_the_pilot(tmp_path):

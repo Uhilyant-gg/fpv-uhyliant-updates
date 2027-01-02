@@ -6,11 +6,18 @@ if __name__ == '__main__' and sys.argv[1:] == ['--recorder-helper']:
     import recorder_helper
 
     recorder_helper.main()
-import closing_notice
-import flight_files
-import json_store
-import station_exit
-from json_store import write_json_atomic
+try:
+    import closing_notice
+    import flight_files
+    import json_store
+    import station_exit
+    from app_paths import ACCOUNT_DATA, PERSONAL_DATA  # the active account's files; the station's own are in DATA
+    from json_store import write_json_atomic
+    from version import VERSION
+except BaseException:
+    if os.environ.get('UH_RESTARTED_FROM'):  # as fell_while_starting: no error window while the old station waits
+        os._exit(2)
+    raise
 
 PROCESS_STARTED_AT = time.monotonic()
 PORTS_WAIT_S = 4.0  # the router gives the station's ports back: waited for at the very end of the closing
@@ -23,11 +30,8 @@ RESTART_WHY = {
 # FFmpeg in Qt Multimedia opens only whitelisted protocols. Video pushed by the camera
 # ("Static IP") arrives as RTP over UDP described by a local SDP file.
 os.environ.setdefault('QT_FFMPEG_PROTOCOL_WHITELIST', 'file,crypto,data,rtsp,rtp,udp,tcp')
-from version import VERSION
 
 DATA = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'FPV-Uhyliant'
-# Files of the active account; the station's own files (DATA) stay where they were.
-from app_paths import ACCOUNT_DATA, PERSONAL_DATA  # noqa: E402
 
 
 def apply_restored_settings(server_dir, personal_dir, apply=None):
@@ -78,6 +82,9 @@ def signal_smoke(path):
     write_json_atomic(
         Path(path), {'status': 'ok', 'version': VERSION, 'pid': os.getpid(), 'timestamp': int(time.time())}
     )
+
+
+TAKES_PLACE = []  # the old station's pid while this start is a restart that has not come to the lock yet
 
 
 def log_startup():
@@ -248,6 +255,7 @@ def make_shutdown(rt, log=None):
         for worker in parting:
             if worker is not None:
                 worker.join(camera_agent_wire.CLOSE_STOP_S)
+        rt.camera_agent.closing_over()
 
     def keep_awake_off():
         import keep_awake
@@ -540,6 +548,8 @@ def main():
         print(json.dumps(report, ensure_ascii=False, separators=(',', ':')))
         return 0 if report['status'] == 'accepted' else 1
     old_station = station_exit.restarted_from()  # this start is a restart: the process it takes the place of
+    if old_station:
+        TAKES_PLACE.append(old_station)
     harness.mark('main-entry', detail={'restartedFrom': old_station} if old_station else None)
     harness.mark('launch', detail={'phase': 'process-started'})
     code = run_check_mode(x, harness, here)
@@ -582,6 +592,8 @@ def main():
     from single_instance import SingleInstance
 
     one_station = SingleInstance(DATA)
+    station_exit.at_the_lock(old_station)  # directly before the lock: what dies earlier is started once more
+    TAKES_PLACE.clear()
     if not one_station.acquire(after=old_station):
         harness.mark('already-running')
         signal_and_go(x.startup_token)  # the launcher's start check: the station runs (the earlier one)
@@ -679,11 +691,22 @@ def main():
     return code
 
 
+def fell_while_starting():
+    """The packaged station shows an error in a window of its own and lives until somebody presses «OK»: the old station,
+    still there, would wait for that. So a restart that has not come to the lock ends at once and is made once more."""
+    try:
+        log_startup()
+    except OSError:  # the disk is full
+        pass
+    if TAKES_PLACE:
+        end_process(1)
+
+
 if __name__ == '__main__':
     try:
         raise SystemExit(main())
     except SystemExit:
         raise
     except BaseException:
-        log_startup()
+        fell_while_starting()
         raise
