@@ -388,10 +388,50 @@ def test_a_known_flight_controller_powered_after_the_camera_finds_its_ports_at_i
         os.kill(pid, 9)
 
 
+def test_a_controller_with_one_crsf_wire_is_waited_for_too(binary, tmp_path, fcs):
+    """Its saved port and its receiver input are one port: named as waited for, and kept awake."""
+    crsf = fcs("crsf", 420000)
+    scan(binary, tmp_path, [crsf.path])
+    assert f"port={crsf.path}\n" in (tmp_path / "conf").read_text()
+    assert f"rc={crsf.path} 420000 CRSF\n" in (tmp_path / "conf").read_text()
+    crsf.kind = "none"  # the next boot: no power yet
+    kernel_default(crsf)
+    state, listed, pid = held_scan(binary, tmp_path, [crsf.path], ("--wake", "300"))
+    try:
+        assert state["status"] == "none" and listed == {crsf.path: "420000"}
+        assert state["waiting"].startswith(f"{crsf.path} 420000 CRSF "), state
+        crsf.written = b""
+        time.sleep(0.8)
+        assert set(crsf.written) == {0}
+    finally:
+        os.kill(pid, 9)
+
+
+def test_nothing_is_written_to_the_old_receiver_port_when_another_controller_answers(binary, tmp_path, fcs):
+    """The drone got another flight controller on another port: the old one is not coming."""
+    old, other = fcs("none", 0), fcs("msp", 115200)
+    (tmp_path / "conf").write_text(
+        f"port={old.path}\nbaud=420000\nprotocol=CRSF\nvariant=\nrc={old.path} 420000 CRSF\n"
+    )
+    state, _listed, pid = held_scan(binary, tmp_path, [old.path, other.path], ("--wake", "300"))
+    try:
+        assert state["status"] == "found" and state["port"] == other.path and "waiting" not in state
+        old.written = b""
+        time.sleep(0.8)
+        assert old.written == b""
+    finally:
+        os.kill(pid, 9)
+
+
 def test_a_speed_that_once_hung_the_camera_is_not_waited_at(binary, tmp_path, fcs):
-    silent = fcs("none", 0)
-    kernel_default(silent)
-    (tmp_path / "conf").write_text(f"port={silent.path}\nbaud=57600\nprotocol=MAVLink\nvariant=ARDU\nrc=none\n")
-    (tmp_path / "avoid").write_text(f"{silent.path} 57600\n")
-    state, _took = scan(binary, tmp_path, [silent.path])
-    assert silent.speed() == 9600 and "waiting" not in state
+    """The speed the camera hung on is left out; the same controller's other port still waits at its own."""
+    hung, crsf = fcs("none", 0), fcs("none", 0)
+    for fc in (hung, crsf):
+        kernel_default(fc)
+    (tmp_path / "conf").write_text(
+        f"port={hung.path}\nbaud=57600\nprotocol=MAVLink\nvariant=ARDU\nrc={crsf.path} 420000 CRSF\n"
+    )
+    (tmp_path / "avoid").write_text(f"{hung.path} 57600\n")
+    state, _took = scan(binary, tmp_path, [hung.path, crsf.path])
+    assert hung.speed() == 9600 and "waiting" not in state
+    assert crsf.speed() == 420000

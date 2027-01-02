@@ -913,6 +913,9 @@ def test_a_known_flight_controller_silent_at_the_cameras_start_is_waited_for(tmp
     APP.processEvents()
     assert rt.streaming and touched(camera) == []
     rt.setActive(False)
+    # one CRSF wire for both: one port, no receiver input beside it
+    one = "scanner=1\nstatus=none\nwaiting=/dev/ttyS2 420000 CRSF -\nwaiting_rc=/dev/ttyS2 420000 CRSF\n"
+    assert fl.scan_link(fl.parse_scan(one)) == {"port": "/dev/ttyS2", "baud": 420000, "protocol": "CRSF", "detail": ""}
     # what answered is always before what is waited for, and a broken line is nobody
     both = fl.parse_scan("scanner=1\n" + SCAN_BETAFLIGHT + "waiting=/dev/ttyS1 57600 MAVLink ARDU\n")
     assert fl.scan_link(both)["port"] == "/dev/ttyS3"

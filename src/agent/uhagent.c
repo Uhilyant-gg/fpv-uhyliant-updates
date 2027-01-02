@@ -5132,11 +5132,12 @@ static int sc_main(int argc, char **argv) {
     for (int i = 0; i < sc_n; i++) {
         sc_port *p = &sc[i];
         if (p->fd < 0 || p->proto[0]) continue;
-        int is_rc = rcport[0] && !strcmp(p->path, rcport);
-        int wait = !strcmp(p->path, sport) ? sbaud : is_rc ? rcbaud : 0;
+        int is_main = !strcmp(p->path, sport), is_rc = rcport[0] && !strcmp(p->path, rcport);  /* one CRSF wire: both */
+        int wait = is_main ? sbaud : is_rc ? rcbaud : 0;
         if (wait > 0 && !sc_is_avoided(p->path, wait) && sc_change(p, wait) == 0) {
             if (p->stream) continue;  /* something speaks there, and not as it did: not waited for, never written to */
-            if (is_rc) late = i; else later = i;
+            if (is_main) later = i;
+            if (is_rc) late = i;
             continue;
         }
         if (p->orig > 0 && !sc_is_avoided(p->path, p->orig)) sc_change(p, p->orig);
@@ -5218,7 +5219,7 @@ static int sc_main(int argc, char **argv) {
     if (null >= 0) { dup2(null, 0); dup2(null, 1); dup2(null, 2); if (null > 2) close(null); }
     snprintf(text, sizeof text, "%d\n", (int)getpid());
     sc_write_file(sc_pid, text, 0);
-    if (rc < 0) rc = late;  /* the saved receiver input, silent at the scan */
+    if (best < 0) rc = late;  /* nobody answered: the saved receiver input, its controller may still come */
     for (;;) {
         sc_wake(rc >= 0 ? &sc[rc] : NULL);
         poll(NULL, 0, sc_wake_ms);
