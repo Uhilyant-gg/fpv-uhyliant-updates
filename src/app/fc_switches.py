@@ -313,6 +313,12 @@ def msp_switches(ranges, variant: str) -> list[dict]:
     return _finish(found)
 
 
+# Channels that act without an RCn_OPTION (ArduPilot's source, its release tags). TUNE: Copter up to 4.5, the knob on channel 6, only
+# while that channel has no function (tuning.cpp; from 4.6.0 it is option 219, TUNE alone does nothing). TUNE_CHAN: Plane, 3.9 to
+# 4.7 (AP_Tuning). ICE_START_CHAN: Plane up to 4.5; 4.6.0 turns it into option 179 and has no such parameter.
+KNOB_PARAMS = ("TUNE", "TUNE_CHAN", "ICE_START_CHAN")
+KNOB = "крутилка налаштування"
+
 MODE_CHANNEL = "режими польоту"  # the name of the switch on FLTMODE_CH
 
 
@@ -342,6 +348,16 @@ def ardupilot_switches(params: dict) -> list[dict] | None:
             found[n - 1]["ground"] = True
             if option in ARDU_SLIDERS or option not in ARDU_NAMES:
                 found[n - 1]["slide"] = True  # compared by its value too (arm_block._same_place)
+    knobs = [("TUNE_CHAN", KNOB), ("ICE_START_CHAN", ARDU_NAMES[179])]
+    knobs = [(int(params.get(param) or 0), name) for param, name in knobs]
+    if params.get("TUNE", 0) > 0 and params.get("RC6_OPTION") == 0:
+        knobs.append((6, KNOB))
+    for n, name in knobs:
+        if 1 <= n <= 16:
+            _merge(found, n - 1, name, "mode")
+            found[n - 1]["slide"] = True
+            if name != KNOB:
+                found[n - 1]["ground"] = True  # the engine starts with the motors off too
     return _finish(found) if seen else None
 
 
@@ -357,7 +373,7 @@ def ardupilot_switches_known(params: dict) -> bool:
 
 def is_switch_param(name: str) -> bool:
     """A PARAM_VALUE the switches are read from (ARMING_RUDDER too: the stick arms without any switch)."""
-    return name in (*MODE_CHANNELS, "ARMING_RUDDER", "RCMAP_YAW") or (
+    return name in (*MODE_CHANNELS, *KNOB_PARAMS, "ARMING_RUDDER", "RCMAP_YAW") or (
         name.startswith("RC") and name.endswith(("_OPTION", "_REVERSED"))
     )
 
@@ -370,7 +386,8 @@ MAV_PARAM_NAMES = (
     + tuple(f"RC{n}_REVERSED" for n in range(1, 17))
     + fc_failsafe.PARAMS
     + fc_failsafe.ACTION_PARAMS
-    + MODE_CHANNELS[1:]  # new ones only at the end: an older agent refuses an index it does not have
+    + MODE_CHANNELS[1:]
+    + KNOB_PARAMS  # new ones only at the end: an older agent refuses an index it does not have
 )
 
 

@@ -42,7 +42,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 from crsf_runtime import crc8_dvb_s2
 from fc_failsafe import ACTION_PARAMS
-from fc_switches import MAV_PARAM_NAMES
+from fc_switches import KNOB_PARAMS, MAV_PARAM_NAMES
 import fc_advice
 import thread_start
 from msp_runtime import MSP_FC_VARIANT, MspParser, build_request, poll_command
@@ -71,15 +71,16 @@ PARAM_FIRST_TICK_MS = 250  # the first list of a stream: its ARM switch is known
 PARAM_SWEEP_S = 60
 PARAM_FIRST_SWEEPS = 3  # … and asked for again at once while some of its switches have not come
 PARAM_BATCH = 8
-# The switches (RCn_OPTION) first, then the mode channel, the rudder and the battery, the reversed channels last.
-PARAM_ORDER = tuple(
-    sorted(
-        range(len(MAV_PARAM_NAMES)),
-        key=lambda i: (
-            0 if MAV_PARAM_NAMES[i].endswith("_OPTION") else 2 if MAV_PARAM_NAMES[i].endswith("_REVERSED") else 1
-        ),
-    )
-)
+
+
+def _param_turn(i):
+    """The switches (RCn_OPTION) first, then the mode channel, the rudder and the battery, the reversed channels, the knobs
+    last: nothing else is read later for them."""
+    name = MAV_PARAM_NAMES[i]
+    return 3 if name in KNOB_PARAMS else 0 if name.endswith("_OPTION") else 2 if name.endswith("_REVERSED") else 1
+
+
+PARAM_ORDER = tuple(sorted(range(len(MAV_PARAM_NAMES)), key=_param_turn))
 PORT_RE = re.compile(r"^/dev/tty(?:AMA|S)\d{1,2}$")
 LIST_COMMAND = "ls /dev/ttyAMA* /dev/ttyS* 2>/dev/null; echo ---; cat /proc/cmdline"
 # "Which flight controller are you?" in MSP v1, written as octal for busybox printf.

@@ -1567,6 +1567,22 @@ def test_a_switch_is_still_compared_by_its_place(clock, kind, receiver):
         assert (answer(drone, "MAVLink", [UP, 1355, LOW, LOW], kind) == "") is same
 
 
+@pytest.mark.parametrize(
+    "knob, channel", [({"TUNE": 4}, 6), ({"TUNE_CHAN": 7}, 7), ({"ICE_START_CHAN": 7}, 7)], ids=str
+)
+@pytest.mark.parametrize("kind, receiver", [(ACCEPT, 16), (TAKE, 0)])
+def test_a_knob_read_by_its_own_parameter_is_compared_by_its_value(clock, knob, channel, kind, receiver):
+    """NEW 13: the new pilot's first frame would change a gain, or the engine, in the air."""
+    drone, aux = left_alone(clock, {"FLTMODE_CH": 8, **knob}, receiver=receiver)
+    assert drone["fcSwitchesKnown"] is True
+    drone["rcChannels"][channel - 1] = 1400
+    for ours, apart in ((1400, False), (1490, False), (1310, False), (1700, True), (1290, True), (UP, True)):
+        mine = [*aux]
+        mine[channel - 5] = ours
+        why = answer(drone, "MAVLink", mine, kind, throttle=1600)
+        assert (f"(канал {channel}): у дрона посередині (1400)" in why) is apart and bool(why) is apart, (ours, why)
+
+
 def test_every_named_option_is_a_switch_or_a_slider():
     """A new name in ARDU_NAMES must be looked up in ArduPilot: silent is only what was."""
     assert SWITCHES.isdisjoint(fc_switches.ARDU_SLIDERS)
