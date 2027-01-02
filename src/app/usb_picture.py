@@ -448,7 +448,7 @@ class UsbPicture(QObject):
             self._busy.discard(camera)
             if camera in self._again:
                 self._again.discard(camera)
-                QTimer.singleShot(0, lambda c=camera: self._kick(c))
+                QTimer.singleShot(0, self, lambda c=camera: self._kick(c))
                 self.changed.emit()
                 return
             with self._lock:

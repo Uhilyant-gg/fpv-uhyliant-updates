@@ -537,5 +537,5 @@ class CameraPicture(QObject):
                 if not again and camera not in self._partial:
                     self._synced.add(camera)
             if again and not message:
-                QTimer.singleShot(0, lambda c=camera: self._kick(c))
+                QTimer.singleShot(0, self, lambda c=camera: self._kick(c))
         self.changed.emit()

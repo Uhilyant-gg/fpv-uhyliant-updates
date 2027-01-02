@@ -578,7 +578,7 @@ class DataTransfer(QObject):
             return
         self._add_servers(servers, email)
         self._say(True, '✓ Відновлено. Станція перезапускається…')
-        QTimer.singleShot(self._restart_delay, self._account.restartRequested.emit)
+        QTimer.singleShot(self._restart_delay, self, self._account.restartRequested.emit)
 
     @Slot()
     def cancel(self):

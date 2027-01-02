@@ -2684,7 +2684,7 @@ class WireGuardHub(QObject):
         self._meet_busy = False
         if self._meet_again:  # this PC moved during that look (its publish may have gone out from the old network)
             self._meet_again = False
-            QTimer.singleShot(0, self.meetTick)
+            QTimer.singleShot(0, self, self.meetTick)
         every = int((_meet.FAST_EVERY_S if self._fast() else _meet.EVERY_S) * 1000)
         if self._silent and self._starting():  # just started, a camera not there yet: looked for every second
             every = int(_meet.FAST_EVERY_S * 1000)

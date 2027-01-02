@@ -779,7 +779,7 @@ class DvrRuntime(QObject):
                 asked.append(waiting.popleft())
                 ask(asked[-1], take)
                 if together and waiting and not over:
-                    QTimer.singleShot(int(SPARE_NEXT_S * 1000), ask_next)
+                    QTimer.singleShot(int(SPARE_NEXT_S * 1000), self, ask_next)
 
             def take(_problem, path):
                 asked.pop()
