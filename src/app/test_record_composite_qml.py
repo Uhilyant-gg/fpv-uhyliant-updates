@@ -66,6 +66,9 @@ Windows = model("Windows", {"windows": "QVariantList", "demo": bool, "mainDispla
     ("fitPicture", (int, float), None, nothing), ("setWindowZoom", (int, float, float, float), None, nothing),
     ("reportTransport", (int, str), None, nothing), ("reportFps", (int, int), None, nothing),
     ("markPlaying", (int,), None, nothing), ("playbackError", (int, str), None, nothing)])
+Tiles = model("Tiles", {"baseMap": str, "baseChoices": "QVariantList", "layers": "QVariantList", "layerChoices": "QVariantList",
+    "overlays": "QVariant", "dim": int, "showTrail": bool, "trailMinutes": int, "detailZoom": int, "credit": str, "offline": bool,
+    "downloading": bool, "text": str}, [("prefetchView", (float,) * 5, None, nothing)])
 
 WINDOWS = [
     dict(open=True, kind="stream", streamKind="thermal", number=2, name="2", x=0.70, y=0.05, w=0.25, h=0.25, locked=True, display={}),
@@ -82,10 +85,14 @@ if os.environ.get("UH_REC"):  # the real recorder instead
     dvr_own._picker = own_encoder.Picker(None)
     dvr = DvrRuntime(settings=QSettings(str(folder / "s.ini"), QSettings.IniFormat), default_folder=str(folder / "rec"))
     dvr.setOption("content", "screen"); dvr.setOption("sound", "0"); dvr.setVideoAvailable(True)
+# A map without pictures: only its own dark background. Without this look the map takes real ones from the internet, and
+# they came between two compared pictures (10 of 360 runs, 2027-01-02).
+tiles = Tiles(baseMap="none", baseChoices=[], layers=[], layerChoices=[], overlays=None, dim=0, showTrail=True, trailMinutes=0,
+    detailZoom=19, credit="© test", offline=False, downloading=False, text="")
 wins = Windows(windows=[dict(w) for w in WINDOWS], demo=False, mainDisplay={})
 engine = QQmlApplicationEngine()
 ctx = engine.rootContext()
-for key, value in {"dvrRuntime": dvr, "broadcastRuntime": air, "extraWindows": wins, "osdLogo": None}.items():
+for key, value in {"dvrRuntime": dvr, "broadcastRuntime": air, "extraWindows": wins, "mapTiles": tiles, "osdLogo": None}.items():
     ctx.setContextProperty(key, value)
 ctx.setContextProperty("station", {"videoSharpen": False, "osdSourceMode": "station", "osdFontColor": "white",
     "osdOutline": True, "alertThresholds": {}, "osdElements": {}, "osdEnabledElements": [], "osdPosition": "",
@@ -158,6 +165,8 @@ if window.rendererInterface().graphicsApi() == QSGRendererInterface.GraphicsApi.
 end = time.monotonic() + 30
 while (find("extraMap2") is None or find("extraMap2").property("item") is None) and time.monotonic() < end:
     pump(0.05)
+assert find("flightMapItems") is not None, "the map is there"
+assert not [i.objectName() for i in items(window.contentItem()) if i.objectName().startswith("flightMapLayer_")], "nothing from the internet"
 
 
 def show(name, colour, w=1280, h=720):
@@ -170,6 +179,8 @@ show("mainOut", "#ff0000"); show("extraVideoOutput0", "#00ff00"); show("extraVid
 
 def seen(image, x, y):
     c = image.pixelColor(int(x * image.width() / 1280), int(y * image.height() / 720))
+    if c.name() == "#0b1420":
+        return "map"  # its background exactly: a picture that is missing is black
     for name, want in {"main": (255, 0, 0), "cam2": (0, 255, 0), "stream": (0, 0, 255), "osd": (255, 255, 0), "black": (0, 0, 0), "mark": (255, 0, 255), "close": (0, 255, 255)}.items():
         if all(abs(a - b) < 40 for a, b in zip((c.red(), c.green(), c.blue()), want)):
             return name
@@ -310,7 +321,7 @@ dvr.set(recording=True); pump(0.3)
 swap(2)
 image = last(dvr)
 assert seen(image, *W2) == "main", "the main video in the map's window"
-assert seen(image, *BIG) == "#0b1420" or seen(image, *BIG) != "main", seen(image, *BIG)
+assert seen(image, *BIG) == "map", seen(image, *BIG)
 assert same_as_the_screen() == [], same_as_the_screen()[:20]
 quit_ok()
 """)
@@ -452,13 +463,13 @@ def test_a_map_hidden_from_the_viewers_stays_in_the_recording():
     """The switch «Показувати мапу глядачам» off (on by default, owner 2026-12-24)."""
     run("""
 dvr.set(recording=True); air.set(needsFrames=True); pump(0.3)
-assert seen(last(air), *W2) == "main" and seen(last(dvr), *W2) != "main", "a window: hidden from the viewers only"
+assert seen(last(air), *W2) == "main" and seen(last(dvr), *W2) == "map", "a window: hidden from the viewers only"
 assert look(air) == ["main", "cam2", "stream", "osd"], look(air)
 swap(2)
 assert look(air) == ["main", "cam2", "stream", "osd"], ("the map is big: camera 1 for the viewers", look(air))
-assert seen(last(air), *W2) == "main" and seen(last(dvr), *BIG) != "main"
+assert seen(last(air), *W2) == "main" and seen(last(dvr), *BIG) == "map"
 air.set(withMap=True); pump(0.2)
-assert seen(last(air), *BIG) != "main" and seen(last(air), *W2) == "main", "shown at once, also while on air"
+assert seen(last(air), *BIG) == "map" and seen(last(air), *W2) == "main", "shown at once, also while on air"
 quit_ok()
 """)
 
