@@ -68,6 +68,13 @@ check.setProperty('telemetry', dict(live, armed=False))
 for line in ('camera', 'agent', 'usb'):
     got = plain(check.property(line))
     assert CUT.search(got['todo']), (line, got)
+    # the station restarts the camera itself: the drone's power is never asked for while its button does it
+    assert line == 'usb' or ('«Перезапустити камеру»' in got['todo'] and 'вимкніть' not in got['todo'].lower()), got
+# Nothing comes because another station has the camera: the pilot is told to leave it, not that the station goes on trying.
+check.setProperty('telemetry', {})
+agent._v.update(stuckText='камерою керує інша станція («ПК 2»): цю камеру не чіпаю'); agent.changed.emit()
+assert 'Нічого не робіть' in plain(check.property('fc'))['todo'], plain(check.property('fc'))
+agent._v.update(stuckText=''); agent.changed.emit()
 check.setProperty('telemetry', dict(live, armed=False, link=quiet))
 assert 'перезавантажте польотник' in plain(check.property('fc'))['todo']
 print('ok')
