@@ -5000,6 +5000,7 @@ class CameraAgent(QObject):
             reading=partly and clock - self._unnamed_at < NAMES_WAIT_S,
             mode=telemetry.get("flightMode"),
             last_gas=keeps_gas,
+            unnamed=telemetry.get("fcUnnamed"),
             # «Тримати» longer than the pilot's silence: the drone still flies on the old pilot's throttle.
             held=self._status.get("state") in ("active", "hold"),
         )

@@ -214,8 +214,8 @@ ARDU_NAMES |= {code: f"реле {n}" for n, code in enumerate((28, 34, 35, 36, 6
 ARDU_NAMES |= {code: f"скрипт {code - 299}" for code in range(300, 308)}
 # … and those ArduPilot reads as a slider: every value between counts, not the three places alone (find_channel_for_option in
 # Copter / Plane 4.5-4.7, Rover, Sub): the interlock (a helicopter's rotor speed), the winch, 200-220 (flaps, sail, forward motor,
-# gimbal, tuning knobs), a script's own. A number without a name here may be one too (``slide``).
-ARDU_SLIDERS = {32, 45, *range(200, 221), *range(300, 316)}
+# gimbal, tuning knobs), the engine's start (179: nothing below ICE_STARTCHN_MIN, any value), a script's own. A number without a name here may be one too (``slide``).
+ARDU_SLIDERS = {32, 45, 179, *range(200, 221), *range(300, 316)}
 
 
 def _variant_table(variant: str):
@@ -353,6 +353,22 @@ def ardupilot_arm_known(params: dict) -> bool:
 def ardupilot_switches_known(params: dict) -> bool:
     """The list is whole: every RCn_OPTION and the mode channel too. Each comes in an answer of its own that may get lost."""
     return ardupilot_arm_known(params) and any(name in params for name in MODE_CHANNELS)
+
+
+def ardupilot_unnamed(params: dict) -> list[int]:
+    """Channels (0-based) without an RCn_OPTION that may still turn something in the air; the station does not ask for the
+    parameter that would say so. Copter up to 4.5: TUNE, always channel 6 (tuning.cpp). Plane: TUNE_CHAN, and ICE_START_CHAN
+    of the older ones, any channel. Which vehicle it is, as in fc_failsafe.mavlink_failsafe; a rover has MODE_CH."""
+    if not ardupilot_switches_known(params):
+        return []
+    if "THR_FAILSAFE" in params:
+        channels = range(5, 17)
+    elif "FS_THR_ENABLE" in params and "MODE_CH" not in params:
+        channels = range(6, 7)
+    else:
+        return []
+    mode = next(int(params[name]) for name in MODE_CHANNELS if name in params)
+    return [n - 1 for n in channels if n != mode and int(params[f"RC{n}_OPTION"]) <= 0]
 
 
 def is_switch_param(name: str) -> bool:

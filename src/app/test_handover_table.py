@@ -907,7 +907,7 @@ def boxes(ranges, aux, us):
 
 
 # ArduPilot's options that the station names and that are plain switches, by its sources: read_3pos_switch and nothing else.
-SWITCHES = {41, 153, 154, 165, 31, 4, 18, 19, 44, 46, 22, 23, 81, 85, 172, 179, 28, 34, 35, 36, 66, 67}
+SWITCHES = {41, 153, 154, 165, 31, 4, 18, 19, 44, 46, 22, 23, 81, 85, 172, 28, 34, 35, 36, 66, 67}
 
 
 def alike(read, n, a, b, far=100):
@@ -1594,7 +1594,7 @@ def test_the_switches_of_a_pilot_who_is_gone_stay_where_he_left_them(clock):
 
 # --- Ninth review of PR 1085 --------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("kind, receiver", [(ACCEPT, True), (TAKE, False)])
-@pytest.mark.parametrize("function", [32, 45, 201, 208, 209, 213, 219, 220, 250, 300, 311])
+@pytest.mark.parametrize("function", [32, 45, 179, 201, 208, 209, 213, 219, 220, 250, 300, 311])
 def test_a_slider_is_compared_by_its_value(clock, function, kind, receiver):
     """ArduPilot moves the flaps, the forward motor or the winch by every value: 1400 and 1790 are 40 % apart, though they are
     one place of a switch."""
@@ -1617,6 +1617,48 @@ def test_a_switch_is_still_compared_by_its_place(clock, kind, receiver):
         clock[0] += 100
         drone = mavlink(given([UP, 1240, LOW, LOW]), clock, more={6: function}, receiver=receiver)
         assert (answer(drone, "MAVLink", [UP, 1355, LOW, LOW], kind) == "") is same
+
+
+COPTER, PLANE, ROVER = {"FS_THR_ENABLE": 1}, {"THR_FAILSAFE": 1}, {"FS_THR_ENABLE": 1, "MODE_CH": 8}
+WHAT_FOR = "(для чого — невідомо)"
+
+
+@pytest.mark.parametrize(
+    "vehicle, channel, options, asked",
+    [
+        (COPTER, 6, {}, True),  # TUNE up to 4.5: always channel 6, and only without an option there
+        (COPTER, 6, {6: 4}, False),  # the channel has a function: compared by it (here the same place)
+        (COPTER, 9, {}, False),  # nobody turns anything there
+        (PLANE, 9, {}, True),  # TUNE_CHAN, ICE_START_CHAN: any channel
+        (ROVER, 6, {}, False),
+        ({}, 6, {}, False),  # which vehicle it is was not read
+    ],
+)
+def test_a_knob_no_option_tells_of_is_asked_about(clock, vehicle, channel, options, asked):
+    """NEW 13: a gain or the engine's start on a channel without an RCn_OPTION changes in the air by the first frame."""
+    drone, aux = left_alone(clock, {**vehicle, "FLTMODE_CH": 8}, options=options)
+    assert drone["fcSwitchesKnown"] is True and drone["fcArmNamed"] is True
+    drone["rcChannels"][channel - 1] = 1400
+    for ours, far in (
+        (1400, False),
+        (1490, False),
+        (1310, False),
+        (1700, True),
+        (1290, True),
+        (UP, True),
+    ):
+        mine = [*aux]
+        mine[channel - 5] = ours
+        why = answer(drone, "MAVLink", mine, TAKE, throttle=1600)
+        words = f"канал {channel} {WHAT_FOR}: у дрона"
+        if asked and far:
+            check(why, Q(words))
+            assert "спершу поставте його, як у дрона" in why and "перейти на режим" not in why, why
+        elif not options:
+            assert why == "", (ours, why)
+        # «Прийняти» as before: a radio without that knob could never take a drone whose pilot hands it over.
+        if not options:
+            assert answer(drone, "MAVLink", mine, ACCEPT, throttle=1600) == "", ours
 
 
 def test_every_named_option_is_a_switch_or_a_slider():

@@ -735,6 +735,11 @@ def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle
     unknown = unsure | {ch for ch in watch if not seen[ch]}
     if (take and (armed is None or not (main or arm_named))) or not (whole or kept):
         unknown |= set(arms)
+    # A knob the controller does not name (fcUnnamed): a gain would jump. «Прийняти» says nothing of it: as a refusal it would
+    # never end for a radio without that knob.
+    knobs = {ch for ch in more["unnamed"] or () if take and ch < len(mine) and ch not in items}
+    knobs = {ch for ch in knobs if mine[ch] >= REAL_US and seen[ch] and abs(mine[ch] - seen[ch]) > MATCH_US}
+    unknown |= knobs
     say = [] if any(seen) else ["Немає даних польотника про канали дрона."]
     jump = False
     gas = (more["held"] or not take or more["last_gas"]) and throttle < len(mine) and drone_throttle < len(seen)
@@ -773,14 +778,14 @@ def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle
             "Якщо дрон летить, а ваш ARM стоїть не там, мотори зупиняться і він упаде; якщо дрон стоїть, мотори запустяться."
         )
     six = next((ch for ch in asked if (items.get(ch) or {}).get("six")), None)
-    if more["mode"] and asked - set(main):
+    if more["mode"] and asked - set(main) - knobs:
         say.append(
             f"Зараз режим {more['mode']}: дрон може перейти на режим вашого тумблера"
             + (f" ({_at(mine[six], items[six])})." if six is not None else ".")
         )
     if not take:
         return " ".join(say) + " Поки що дрон лишається в пілота."
-    if any(can_be_set(ch, surely=False) or (items.get(ch) or {}).get("slide") for ch in apart):
+    if knobs or any(can_be_set(ch, surely=False) or (items.get(ch) or {}).get("slide") for ch in apart):
         say.append("Якщо ваш тумблер може стати так, спершу поставте його, як у дрона.")
     ask = Ask(" ".join(say) + " Усе одно взяти дрон — натисніть ще раз.")
     ask.gap = abs(mine[throttle] - seen[drone_throttle]) if jump else 0.0
@@ -806,6 +811,7 @@ def handover_why(
     reading=False,
     mode=None,
     last_gas=False,
+    unnamed=None,
 ) -> str:
     """Why this station's radio must not take the drone now ("" = it may). Audit 2.1.26 A1: the new pilot's ARM switch,
     flight-mode switches and throttle must be where the drone flies on, else the first frame disarms it in the air (ARM
@@ -817,6 +823,7 @@ def handover_why(
     failsafe: with FS_THR_ENABLE 0 a copter and a rover fly on with the pilot's last throttle, which RC_CHANNELS goes on
     showing (RC_Channels::read_input returns before it touches anything), so another one is a question. Or a Betaflight
     before 2026.6.1 with MSP OVERRIDE (rx/msp_override.c gives the last MSP value whatever its age).
+    ``unnamed`` (fcUnnamed): an ArduPilot's channels that may be a tuning knob without a name; far apart = a question.
     On a drone KNOWN disarmed only the ARM switch counts, and it
     must be off: a flight mode does nothing while the motors are off, and with no pilot's radio the read-back is nobody's switch but the
     controller's own value (Betaflight / INAV: 1500 on every AUX, ArduPilot: 0), which a two-position switch never meets
@@ -840,7 +847,7 @@ def handover_why(
         arm_named = bool(arm_switches(main_entries(switches))) and whole
     if armed is not False:
         more = {"since": since, "held": held, "grounded": grounded, "reading": reading, "mode": mode}
-        more["last_gas"] = last_gas
+        more |= {"last_gas": last_gas, "unnamed": unnamed}
         rest = (throttle, drone_throttle, whole, kept, arm_named, more)
         return _air_why(mine, flying, last, switches, armed, take, *rest)
     if (
