@@ -287,9 +287,10 @@ def _tidy(root, newest, running, cap, went):
             there = {f for f, _ in order}
             if sum(sizes[f] for f in there - passed) <= cap:
                 break
-            if folder in there and folder != newest and folder != running() and not _stays(folder):
+            if folder in there and folder != newest:
                 until = time.monotonic() + HELD_S
-                while not _remove(folder) and folder.exists() and time.monotonic() < until:
+                # Asked anew before every try: somebody may lock the flight meanwhile.
+                while folder != running() and not _stays(folder) and not _remove(folder) and time.monotonic() < until:
                     time.sleep(0.02)
             # One that stays or is held open counts as gone: over the limit for a while, no other flight pays for it.
             passed.add(folder)

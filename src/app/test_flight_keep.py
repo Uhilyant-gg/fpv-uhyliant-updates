@@ -138,6 +138,27 @@ def test_a_flight_the_list_reads_at_that_moment_goes_too(tmp_path):
     assert days(tmp_path) == [2]
 
 
+def test_a_flight_locked_while_its_file_was_open_stays(tmp_path, monkeypatch):
+    for day in (1, 2):
+        flight(tmp_path, day, size=20_000)
+    remove, tries = fk._remove, []
+
+    def held(folder):
+        tries.append(folder)
+        if len(tries) > 1:
+            return remove(folder)
+        next(p for p in folder.iterdir() if p.is_file()).chmod(stat.S_IREAD)  # the person keeps it
+        return False
+
+    monkeypatch.setattr(fk, "_remove", held)
+    fk.tidy(tmp_path, cap=30_000)
+    try:
+        assert 1 in days(tmp_path) and len([f for f in tries if f.name[8:10] == "01"]) == 1
+    finally:
+        for path in tmp_path.glob("*/*"):
+            path.chmod(stat.S_IWRITE | stat.S_IREAD)
+
+
 def test_the_station_trims_after_a_flight_off_the_screens_thread(tmp_path, monkeypatch):
     import threading
 
