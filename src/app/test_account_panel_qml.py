@@ -43,9 +43,11 @@ account = Account(displayName='Ухилянт', callsign='Ухилянт', email
                   inFlight=False, personId='p1')
 passwords = Passwords(coverage={'on': 1, 'total': 3, 'keyOnly': 1})
 transfer = Transfer(lockedCopy={'at': 0, 'when': '', 'needed': True})
+Group = make('Group', {'leaving': bool, 'leaveError': str}, {})
+group = Group(leaving=False, leaveError='of another button')
 engine = QQmlEngine()
 ctx = engine.rootContext()
-for name, obj in (('account', account), ('cameraPasswords', passwords), ('dataTransfer', transfer)):
+for name, obj in (('account', account), ('cameraPasswords', passwords), ('dataTransfer', transfer), ('groupServer', group)):
     ctx.setContextProperty(name, obj)
 component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path('AccountPanel.qml').resolve())))
 panel = component.create()
@@ -106,6 +108,15 @@ assert panel2.findChild(QObject, 'accountCopy').property('visible'), 'out of the
 QMetaObject.invokeMethod(find('accountRemove'), 'clicked')
 app.processEvents()
 assert 'remove' not in calls and find('accountDangerConfirm').property('visible')
+# ... and its groups' stations come off this PC first: why not is said here, in the same window.
+assert text('accountDangerError') == ''
+QMetaObject.invokeMethod(find('accountDangerConfirm'), 'clicked')
+group.set(leaving=True, leaveError='')
+app.processEvents()
+assert 'remove' in calls and text('accountDangerError') == 'Прибираю…' and not find('accountDangerConfirm').property('enabled')
+group.set(leaving=False, leaveError='Зараз летить Орел.')
+app.processEvents()
+assert text('accountDangerError') == 'Зараз летить Орел.' and find('accountDangerConfirm').property('enabled')
 # 5: as tall as its content.
 assert 200 < panel.property('wantedHeight') < 750, panel.property('wantedHeight')
 shot = os.environ.get('UH_SHOT')

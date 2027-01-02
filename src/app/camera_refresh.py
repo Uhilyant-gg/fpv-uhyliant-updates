@@ -14,6 +14,7 @@ import math
 import threading
 import time
 
+import encoder_access
 from PySide6.QtCore import QObject, QTimer, Signal
 
 PATH = "/api/v1/intra/status"
@@ -63,7 +64,7 @@ class CameraRefresh(QObject):
         if self._busy or not camera:
             return
         host = self._connections.control_host(camera)
-        if not host or not self._agent.runs_ours_at(host):
+        if not encoder_access.may_ask(self._agent, host):
             # The agent is silent (the camera restarts, owner's drone 2026-12-10): its wave stays as last known, so
             # the relay keeps healing the picture by it the moment the video comes back; asked again then.
             return

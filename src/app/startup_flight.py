@@ -405,6 +405,13 @@ def build(rt):
         return sample
 
     def pull_camera_logs(folder, header):
+        def nobody_since(camera, moment):
+            # Without a group the camera's own word is all there is, and enough; it is not asked for here.
+            if group.grouped():
+                return group.nobody_flies_since(camera, moment)
+            return camera_agent.answers_here(camera) or camera_agent._who.nobody_since(camera, moment)
+
+        known_free = camera_logs.Free(camera_agent, nobody_since)
         # After the flight: the camera's own logs, read-only, over the station's key login (when it answers).
         # The camera may have come back at another address after a hang (2026-12-09): by its id, the live connection
         # first, then its tunnel address, the record's address (a search keeps it current) and where it was seen last.
@@ -422,7 +429,17 @@ def build(rt):
                 d.last_seen_address(device_id),
             )
 
-        camera_logs.pull(folder, hosts, dish_shell, elsewhere=lambda: seat.leave_alone(device_id))
+        def free():
+            # Not in the middle of this station's next flight either.
+            return not d.activeId and known_free(device_id)
+
+        camera_logs.pull(
+            folder,
+            hosts,
+            dish_shell,
+            elsewhere=lambda: seat.leave_alone(device_id),
+            free=free if seat.waits(device_id) else None,
+        )
 
     import camera_journal
     import camera_photo
@@ -553,8 +570,10 @@ def build(rt):
     camera_black_box = CameraBlackBox(station_reports, dish_shell, boots_file=DATA / 'camera-boots.json')
 
     def flown_from_another_station(host):
-        device_id = rt.connections.device_at(host)
-        return camera_agent.flown_elsewhere(device_id) or camera_agent.leave_alone(device_id)
+        # An address no saved camera has any more is the open camera's (its tunnel's, after a silence): not «nobody's».
+        device_id = rt.connections.device_at(host) or d.activeId
+        # ... and with no camera open either it is not known whose it is, so nor who flies it: no login.
+        return not device_id or camera_agent.flown_elsewhere(device_id) or camera_agent.leave_alone(device_id)
 
     camera_black_box.leave_alone = flown_from_another_station
     starlink_dish.outageSeen.connect(black_box.noteStarlink)  # the dishes' outages in «Підсумок польоту» (p2)

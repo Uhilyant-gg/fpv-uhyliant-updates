@@ -6,7 +6,7 @@ import found_rows
 from devices import Devices as LegacyDevices, interfaces
 from camera_onboarding import camera_onboarding
 from connections_runtime import in_tunnel
-from camera_identity import chip_of, match_saved, normalize_chip
+from camera_identity import chip_of, known_macs, match_saved, normalize_chip
 from openipc_device import normalize_openipc_identity
 from route_discovery import (
     alive_hosts,
@@ -14,6 +14,7 @@ from route_discovery import (
     discover_targets,
     fingerprint,
     plan_search,
+    still_there,
     system_routes,
     wide_note,
 )
@@ -53,8 +54,10 @@ class DiscoveryWorker(QThread):
     done = Signal(object, bool, str)
     WIDE_STAGE = "Пошук в інших частинах мережі"
 
-    def __init__(self, targets, plan=None):
+    def __init__(self, targets, plan=None, saved=None):
         super().__init__()
+        self.saved = saved or {}  # camera id -> (its record's LAN address, its MACs)
+        self.held = set()  # the cameras that are at that address, though only the tunnel let the search in
         self.targets = targets
         self.plan = plan  # targets worked out here, off the screen's thread (`route print` takes 0.4-2.5 s)
         self.note = ""  # what a search of a large network covered (route_discovery.wide_note)
@@ -94,10 +97,18 @@ class DiscoveryWorker(QThread):
                     self.found_one.emit,
                 )
                 items = sorted(items + more, key=lambda item: int(ipaddress.ip_address(item["host"])))
+            self._look_at_held(items)
             self.live.emit(items)
             self.done.emit(items, self.cancel.is_set(), "")
         except Exception:
             self.done.emit([], self.cancel.is_set(), "discovery-failed")
+
+    def _look_at_held(self, items):
+        near = {x.get("cameraId") for x in items if not in_tunnel(x.get("host"))}
+        for camera_id in {x.get("cameraId") for x in items if in_tunnel(x.get("host"))} - near:
+            host, macs = self.saved.get(camera_id) or ("", ())
+            if host and still_there(host, macs, self.cancel):
+                self.held.add(camera_id)
 
 
 class ManualWorker(QThread):
@@ -304,7 +315,15 @@ class RouteAwareDevices(LegacyDevices):
         self._status = "Скануються лише безпечні приватні маршрути"
         self._scan_note = ""
         self.discoveryChanged.emit()
-        worker = DiscoveryWorker([], plan=lambda: plan_search(interfaces(), system_routes(), self._known_hosts()))
+        worker = DiscoveryWorker(
+            [],
+            plan=lambda: plan_search(interfaces(), system_routes(), self._known_hosts()),
+            saved={
+                x["id"]: (x["host"], known_macs(x))
+                for x in self._items
+                if x.get("id") and x.get("host") and not in_tunnel(x["host"])
+            },
+        )
         self._worker = worker
         worker.progress.connect(self._on_progress)
         worker.live.connect(self._on_live)
@@ -385,6 +404,7 @@ class RouteAwareDevices(LegacyDevices):
         # The same camera answers in the LAN and in the tunnel: the record keeps the LAN one, and a search that was cut
         # short did not look everywhere.
         near = {x.get("cameraId") for x in items if not in_tunnel(x.get("host"))}
+        near |= getattr(self._worker, "held", set())  # there too, only the login failed this time
         for item in items:
             did = self._take(item, tunnel=not cancelled and not error and item.get("cameraId") not in near)
             firmware_device = firmware_device or did

@@ -27,6 +27,7 @@ Item {
  // «Видалити акаунт?» waits: only its buttons.
  readonly property bool closeBlocked: danger.asking || forever.asking
  readonly property bool copyKnown: typeof dataTransfer !== "undefined" && dataTransfer !== null
+ readonly property bool groupKnown: typeof groupServer !== "undefined" && groupServer !== null
  readonly property bool cloudKnown: typeof cloudAccount !== "undefined" && cloudAccount !== null && cloudAccount.available
  // The cameras' passwords go to the cloud with the account: then no other PC needs a copy (audit E4).
  readonly property bool cloudKeeps: cloudKnown && (cloudAccount.state === "on" || cloudAccount.state === "offline")
@@ -330,13 +331,26 @@ Item {
    }
    RowLayout {
     visible: danger.asking
-    Layout.alignment: Qt.AlignRight
-    PlainText { id: dangerError; color: theme.bad; font.pixelSize: 13 }
-    Button { text: "Скасувати"; flat: true; onClicked: { danger.asking = false; removePassword.text = ""; dangerError.text = "" } }
+    Layout.fillWidth: true
+    PlainText {
+     id: dangerError
+     objectName: "accountDangerError"
+     // A reason known at once; else how the group's own work ended (its stations come off this PC's network first).
+     property string said: ""
+     property bool started: false
+     text: said !== "" || !started || !root.groupKnown ? said : (groupServer.leaving ? "Прибираю…" : groupServer.leaveError || "")
+     color: theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+    }
+    Button { text: "Скасувати"; flat: true; onClicked: { danger.asking = false; removePassword.text = ""; dangerError.said = ""; dangerError.started = false } }
     Button {
      objectName: "accountDangerConfirm"
      text: root.inCloud ? "Прибрати з цього ПК" : "Видалити акаунт"
-     onClicked: { dangerError.text = account.removePerson(account.personId, removePassword.text); removePassword.text = "" }
+     enabled: !root.groupKnown || !groupServer.leaving
+     onClicked: {
+      dangerError.said = account.removePerson(account.personId, removePassword.text)
+      dangerError.started = dangerError.said === ""
+      removePassword.text = ""
+     }
      contentItem: PlainText { text: parent.text; color: theme.bad; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     }
    }
