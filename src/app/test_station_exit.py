@@ -15,6 +15,7 @@ import pytest
 from PySide6.QtCore import QCoreApplication, QLockFile, QTimer
 
 import main
+import single_instance
 import station_exit
 from single_instance import SingleInstance
 from source_text import startup_text
@@ -292,6 +293,7 @@ harness = StartupHarness(folder / "startup-stages.jsonl", "new")
 old = station_exit.restarted_from()
 harness.mark("main-entry", detail={"restartedFrom": old})
 guard = SingleInstance(folder, sys.argv[2])
+harness.mark("qgui-application-begin")
 harness.mark("runs" if guard.acquire(after=old) else "already-running")
 guard.release()
 """
@@ -305,12 +307,119 @@ def test_the_new_station_waits_for_the_old_one_still_closing(tmp_path):
     while rows(path)[-1]["stage"] not in ("runs", "already-running") and time.monotonic() < until:
         time.sleep(0.1)
     lines = rows(path)
-    assert [r["stage"] for r in lines if r["stage"] != "main-entry"] == ["restart-child", "gone", "runs"]
+    assert [r["stage"] for r in lines if r["stage"] not in ("main-entry", station_exit.UP)] == [
+        "restart-child",
+        "gone",
+        "runs",
+    ]
     started, end = lines[0], lines[-1]
     entry = next(r for r in lines if r["stage"] == "main-entry")
     assert entry["pid"] == end["pid"] and entry["detail"]["restartedFrom"] == started["pid"]
     if Path(sys.executable).resolve() == Path(getattr(sys, "_base_executable", sys.executable)).resolve():
         assert entry["pid"] == started["detail"]["childPid"]  # a venv's python.exe starts the real one as its child
+
+
+# The same new one, but its first process dies while it starts.
+DIES_ONCE = """
+import os, sys
+from pathlib import Path
+if not (Path(sys.argv[1]) / "died").exists():
+    (Path(sys.argv[1]) / "died").write_text("")
+    os._exit(3)
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the station's own process is looked at through Windows")
+def test_a_new_station_that_dies_while_it_starts_is_started_once_more(tmp_path):
+    """Windows had answered «started»: the old station left, and there was none."""
+    name = "fpv-uhyliant-test-" + uuid.uuid4().hex[:8]
+    old = subprocess.run([sys.executable, "-c", OLD, str(tmp_path), name, DIES_ONCE + NEW], cwd=HERE, timeout=60)
+    assert old.returncode == 0
+    path, until = tmp_path / "startup-stages.jsonl", time.monotonic() + 40
+    while rows(path)[-1]["stage"] not in ("runs", "already-running") and time.monotonic() < until:
+        time.sleep(0.1)
+    lines = rows(path)
+    assert lines[-1]["stage"] == "runs"
+    children = [
+        (r["status"], r["detail"]["attempt"], r["detail"].get("ended")) for r in lines if "-child" in r["stage"]
+    ]
+    assert children == [("ok", 1, None), ("error", 1, 3), ("ok", 2, None)]
+
+
+def test_when_no_new_station_comes_up_the_person_is_told(tmp_path):
+    notes, said = journal(tmp_path), []
+    fate = dict(start=lambda *_: (True, 77), sleep=lambda s: None, say=said.append)
+    assert not station_exit.start_again([], notes, ended=lambda pid, path: 3, **fate)
+    assert said == [station_exit.NOT_RESTARTED]
+    assert [r["detail"].get("ended") for r in rows(notes.path)] == [None, 3, None, 3]
+    assert station_exit.start_again([], notes, ended=lambda pid, path: None, **fate) and len(said) == 1
+
+
+def test_come_up_is_the_line_of_the_station_started_in_this_ones_place(tmp_path):
+    path = tmp_path / "startup-stages.jsonl"
+    assert not station_exit.has_come_up(path, 5)
+
+    def line(pid, stage, **detail):
+        with path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"pid": pid, "stage": stage, "detail": detail or None}) + "\n")
+
+    line(5, "main-entry")
+    line(5, station_exit.UP)
+    line(8, "main-entry", restartedFrom=6)
+    line(8, station_exit.UP)
+    line(9, "main-entry", restartedFrom=5)
+    assert not station_exit.has_come_up(path, 5), "only begun: it still loads"
+    with path.open("a", encoding="utf-8") as f:
+        f.write("x" * 70000 + "\n")
+    line(9, "main-entry", restartedFrom=5)
+    line(9, station_exit.UP)
+    with path.open("a", encoding="utf-8") as f:
+        f.write('{"pid": 9, "sta')
+    assert station_exit.has_come_up(path, 5)
+    assert station_exit.UP_S < single_instance.OLD_STATION_S, "the new one still waits when this one stops looking"
+    marks = MAIN.index(f"harness.mark('{station_exit.UP}')")
+    assert marks < MAIN.index("one_station.acquire("), "written before the wait for the lock"
+
+
+def test_an_old_station_that_does_not_end_is_not_taken_for_an_open_one(tmp_path):
+    """Windows takes the message for a process that has no window any more: the new one left without a word."""
+    name = "fpv-uhyliant-test-" + uuid.uuid4().hex[:8]
+    old, new = SingleInstance(tmp_path, name), SingleInstance(tmp_path, name)
+    assert old.acquire()
+    try:
+        assert not new.acquire(after=os.getpid(), wait_s=0.6)
+        assert not new.answered, "main() tells the person"
+        assert not new.acquire() and new.answered, "an ordinary second start brings the open one to the front"
+    finally:
+        old.release()
+
+
+def test_a_pc_that_slept_does_not_use_up_the_wait(tmp_path, monkeypatch):
+    """Windows' clock goes on in sleep: after it the new station left at once, the old one being about to end."""
+    clock, tries = [0.0], []
+
+    class Lock:
+        def tryLock(self, ms):
+            tries.append(ms)
+            return len(tries) > 4
+
+        def error(self):
+            return QLockFile.LockError.LockFailedError
+
+        def getLockInfo(self):
+            return 512, "", ""
+
+        def isLocked(self):
+            return False
+
+    def sleep(seconds):
+        clock[0] += 3600 if len(tries) == 2 else seconds
+
+    monkeypatch.setattr(single_instance, "time", types.SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep))
+    guard = SingleInstance(tmp_path, "fpv-uhyliant-test-" + uuid.uuid4().hex[:8])
+    guard._lock = Lock()
+    assert guard.acquire(after=512)
+    guard.release()
 
 
 def test_never_two_stations_on_the_same_data(tmp_path):
@@ -328,8 +437,6 @@ def test_never_two_stations_on_the_same_data(tmp_path):
 
 def test_a_lock_that_cannot_be_made_is_not_waited_for(tmp_path, monkeypatch):
     """The folder cannot be written: one core was busy for 30 s, then a false «still closing»."""
-    import single_instance
-
     monkeypatch.setattr(single_instance, "REFUSED_S", 0.4)
     guard = SingleInstance(tmp_path, "fpv-uhyliant-test-" + uuid.uuid4().hex[:8])
     tries = []

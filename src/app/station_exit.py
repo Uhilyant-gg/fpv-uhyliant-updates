@@ -6,10 +6,11 @@ has, beside the ``main-entry`` of every start:
 
     exit            one line of every exit, written as the closing begins: reason (see ``reason``), restart due or not
     windows-asked   Windows asked the programs to end. No ``exit`` after it = Windows ended the station by itself
-    restart-child   what Windows answered to the start of the new process: started, childPid, attempt
+    restart-child   what Windows answered to the start of the new process: started, childPid, attempt. A second line of
+                    the same childPid with ``ended`` = it was gone, with that code, before it came to the lock
     main-entry      of the new process: its own pid = childPid, and restartedFrom = the old one's
 
-``restart-child`` with no ``main-entry`` of that pid = the new process died before its first line. Nothing of the pilot's
+Nothing of the pilot's
 is written here (no arguments, folders, accounts).
 
 The old station keeps the lock of the data until its process is gone: what its threads still do can never write beside
@@ -17,6 +18,7 @@ the new station, which waits for that lock (single_instance)."""
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import threading
@@ -25,6 +27,8 @@ import time
 RESTARTED_FROM = "UH_RESTARTED_FROM"  # the old process's pid, for the new one only
 WRITE_S = 2.0  # a disk that hangs must not hold the exit
 AGAIN_S = 1.0
+UP_S = 20.0  # less than the new station waits for this one (single_instance.OLD_STATION_S)
+UP = "qgui-application-begin"  # main(): everything is loaded, the lock comes next
 TELL_S = 60.0  # the window closes by itself: until then the station's files and data are held
 NOT_RESTARTED = "Станція не змогла перезапуститися. Натисніть «OK», зачекайте хвилину й відкрийте її самі."
 SM_SHUTTINGDOWN = 0x2000
@@ -136,14 +140,70 @@ def tell(text, box=message_box) -> None:
     window.join(TELL_S + 5)
 
 
-def start_again(args, harness, start=None, sleep=time.sleep, say=tell) -> bool:
+def has_come_up(path, old) -> bool:
+    """The station started in place of ``old`` has written that it is loaded. By ``restartedFrom``, not by its pid: a
+    venv's python.exe starts the real one as its child."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(max(0, os.path.getsize(path) - 65536))
+            lines = f.read().splitlines()
+    except OSError:
+        return False
+    new = set()
+    for line in lines:
+        try:
+            row = json.loads(line)
+            if row["stage"] == "main-entry" and (row.get("detail") or {}).get("restartedFrom") == old:
+                new.add(row["pid"])
+            elif row["stage"] == UP and row["pid"] in new:
+                return True
+        except (ValueError, KeyError, TypeError, AttributeError):  # cut by the 64 KB, or still being written
+            continue
+    return False
+
+
+def ended_before_it_came_up(pid, path, wait_s=UP_S):
+    """The exit code of a new process that was gone before it came to the lock; None = it came up, or it still loads
+    after ``wait_s``, or nothing can be known. Costs the new station nothing: it loads meanwhile."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    synchronize_and_query, no_such_process = 0x100000 | 0x1000, 87
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = wintypes.DWORD, wintypes.BOOL, wintypes.DWORD
+    kernel.WaitForSingleObject.argtypes = wintypes.HANDLE, wintypes.DWORD
+    kernel.GetExitCodeProcess.argtypes = wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    process = kernel.OpenProcess(synchronize_and_query, False, pid)
+    if not process:
+        gone = ctypes.get_last_error() == no_such_process
+        return -1 if gone and not has_come_up(path, os.getpid()) else None
+    try:
+        until = time.monotonic() + wait_s
+        while time.monotonic() < until:
+            ended = kernel.WaitForSingleObject(process, 100) == 0
+            if has_come_up(path, os.getpid()):
+                return None
+            if ended:
+                code = wintypes.DWORD()
+                kernel.GetExitCodeProcess(process, ctypes.byref(code))
+                return code.value
+        return None
+    finally:
+        kernel.CloseHandle(process)
+
+
+def start_again(args, harness, start=None, sleep=time.sleep, say=tell, ended=None) -> bool:
     """The new process in place of this one. Called when everything is saved, and this process ends right after.
-    Refused = once more, then the person is told: until 2.1.54 the answer was not looked at, and the station was simply
-    gone."""
+    Refused, or gone before it came to the lock = once more, then the person is told: until 2.1.54 neither was looked at,
+    and the station was simply gone."""
     if start is None:
         from PySide6.QtCore import QProcess
 
-        start = QProcess.startDetached
+        start, ended = QProcess.startDetached, ended or ended_before_it_came_up
     os.environ[RESTARTED_FROM] = str(os.getpid())
     for attempt in (1, 2):
         try:
@@ -154,8 +214,18 @@ def start_again(args, harness, start=None, sleep=time.sleep, say=tell) -> bool:
         writer = write_later(harness, "restart-child", "ok" if started else "error", answer)
         if writer is not None:
             writer.join(WRITE_S)
-        if started:
+        code = None
+        if started and ended is not None:
+            try:
+                code = ended(int(pid), harness.path)
+            except Exception:  # noqa: BLE001 - it was started, more is not known
+                pass
+        if started and code is None:
             return True
+        if started:
+            writer = write_later(harness, "restart-child", "error", {**answer, "ended": code})
+            if writer is not None:
+                writer.join(WRITE_S)
         if attempt == 1:
             sleep(AGAIN_S)
     say(NOT_RESTARTED)
