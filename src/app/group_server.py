@@ -254,6 +254,7 @@ class GroupServerState:
         self.failures = {}  # e-mail or node -> (wrong tries, not before)
         self.heard = {}  # node -> when its station last asked this server anything (memory only)
         self._flights_kept = -1e9  # when the flights were last written
+        self._ended = {}  # (node, camera) -> the mark of its last flight that ended (memory only)
         if cut:
             self._keep_flights()  # cut once: the next load does not start the time anew
         self.checks = threading.BoundedSemaphore(PARALLEL_CHECKS)
@@ -396,20 +397,22 @@ class GroupServerState:
             self.save()
             return ''
 
-    def delete_group(self, lobby=True, flies=lambda: '') -> str:
+    def delete_group(self, lobby=True, flies=lambda: '', last=False) -> str:
         """The owner deleted the group: its member stations come off the hub, and its lobby when it is the active
         group's (the hub has one lobby); this PC's own cameras stay. flies: who flies now, asked under the lock, so that
         no station can take a camera between the answer and its leaving the hub's list. '' = done, NOT_CLEARED = the
-        hub did not take the new list (again: it is sent again), else what ``flies`` said and nothing is changed."""
+        hub did not take the new list, else what ``flies`` said; both times nothing is changed. A station whose tunnel
+        may still work must stay a member, or its word of a flight is refused and the next list cuts it in the air.
+        last: the hub failed before and the person goes on: they are off the list whatever it says now."""
         hub = WIREGUARD_HUB
         with self.lock:
             why = flies()
             if why:
                 return why
             stations = [n for n, m in self.data['members'].items() if m.get('role') != 'owner']
-            self.keys.pop('wgSecret', None)
-            for key in ('created', 'network'):
-                self.data.pop(key, None)
+            on_hub = hub.stations_kept(stations) if hub is not None else None
+            secret = self.keys.pop('wgSecret', None)
+            group = {key: self.data.pop(key) for key in ('created', 'network') if key in self.data}
             self.save()
             for node in stations if hub is not None else ():
                 hub.remove_station(node, apply=False)
@@ -417,9 +420,23 @@ class GroupServerState:
         # group's server must not stand meanwhile. Blocking: a worker thread only.
         if hub is None or not (lobby or stations):
             return ''
-        done = hub.set_lobby('') if lobby else hub.apply_peers()
-        # Not set up here, or this PC is another group's member: nobody is on its own hub.
-        return '' if done or not hub.ready() or hub.member_now() else NOT_CLEARED
+        try:
+            done = hub.set_lobby('') if lobby else hub.apply_peers()
+            # Not set up here, or this PC is another group's member: nobody is on its own hub.
+            done = done or not hub.ready() or hub.member_now()
+        except Exception:  # noqa: BLE001 - its stations may still be on the hub: not silently
+            done = False
+        if done:
+            return ''
+        if not last:
+            with self.lock:
+                if not self.data.get('created'):  # else a new group was made here meanwhile
+                    hub.stations_back(on_hub)
+                    self.data.update(group)
+                    if secret:
+                        self.keys['wgSecret'] = secret
+                    self.save()
+        return NOT_CLEARED
 
     def new_code(self):
         with self.lock:
@@ -962,8 +979,10 @@ class GroupServerState:
             self.keys['cameraPassword'] = {'gens': cp.clean_gens(record.get('gens')), 'cams': cams}
             self.sealed.save(self.keys)
 
-    def flight(self, node, camera_id, active):
-        """Take (or keep) a camera for a flight, or give it back. The lock lasts FLIGHT_HOLD s."""
+    def flight(self, node, camera_id, active, mark=''):
+        """Take (or keep) a camera for a flight, or give it back. The lock lasts FLIGHT_HOLD s. mark: the station's name
+        for this very flight, in all its words, so that a late one of an old flight neither ends nor replaces the new
+        one; '' = a station before it: its word counts as it always did."""
         with self.lock:
             member = self.member(node)
             if member is None:
@@ -971,18 +990,26 @@ class GroupServerState:
             flights = self.data.setdefault('flights', {})
             now = self.clock()
             current = flights.get(camera_id)
+            if mark and not active:
+                self._ended[(node, camera_id)] = mark
             if current and current.get('until', 0) > now and current['node'] != node:
                 return 409, {'error': 'busy', 'flyingBy': current['callsign']}
+            if active and mark and self._ended.get((node, camera_id)) == mark:
+                return 200, {'ok': True}  # it has ended: this word was on its way longer than the one of its end
             if active:
                 taken = not current or current.get('until', 0) <= now or current.get('node') != node
-                flights[camera_id] = {'node': node, 'callsign': member.get('callsign', ''), 'until': now + FLIGHT_HOLD}
+                flights[camera_id] = {
+                    'node': node,
+                    'callsign': member.get('callsign', ''),
+                    'until': now + FLIGHT_HOLD,
+                    'mark': mark,
+                }
                 if taken or not 0 <= now - self._flights_kept < FLIGHT_KEEP_S:
                     self._keep_flights()
-            elif (
-                current and current.get('node') == node
-            ):  # another station's «I do not fly» is no landing of a silent one
-                flights.pop(camera_id)
-                self._keep_flights()
+            elif current and current.get('node') == node:  # another station's word is no landing of a silent one
+                if not mark or current.get('mark', '') in ('', mark):
+                    flights.pop(camera_id)
+                    self._keep_flights()
             return 200, {'ok': True}
 
     # --- who may log in to the group's cameras (audit 2026-12-15, №5) -------------------
@@ -1294,7 +1321,8 @@ def make_handler(state, node_of, member_of=None):
             if self.path == '/v1/flash':
                 return self._answer(*state.put_flash(member, body))
             if self.path == '/v1/flight':
-                return self._answer(*state.flight(member, clean(body.get('cameraId'), 64), bool(body.get('active'))))
+                camera, mark = clean(body.get('cameraId'), 64), clean(body.get('flight'), 32)
+                return self._answer(*state.flight(member, camera, bool(body.get('active')), mark))
             if self.path == '/v1/wg/station':
                 return self._answer(*state.wireguard_station(member, body.get('key')))
             if self.path == '/v1/camera-wg':

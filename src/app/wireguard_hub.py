@@ -201,6 +201,15 @@ class PeerBook:
                 self._save()
             return gone
 
+    def put_back(self, peers):
+        """Records removed just now (name -> record, as ``items`` gave them) as they were; a place taken since stays."""
+        with self._lock:
+            for name, peer in peers.items():
+                taken = {v for p in self._peers.values() for v in (p["key"], p["ip"])}
+                if name not in self._peers and not taken & {peer["key"], peer["ip"]}:
+                    self._peers[name] = dict(peer)
+            self._save()
+
     def request_text(self, lobby="", hints=None) -> str:
         """What the SYSTEM task reads: one «peer <public key> <address> [<endpoint>]» line per camera (and member
         station), and the group's lobby key (a WireGuard group) last. An endpoint (camera id -> address from the
@@ -1807,15 +1816,18 @@ class WireGuardHub(QObject):
         key = str(public_key or "").strip()
         if key and not valid_key(key):
             return False
+        self._keep_lobby(key)
+        if self._backend is None or not self._backend.installed() or self._member():
+            return False
+        return self._apply()[0]
+
+    def _keep_lobby(self, key):
         self._lobby = key
         if self._lobby_path is not None:
             try:
                 write_json_atomic(self._lobby_path, {"key": key})
             except OSError:
                 pass
-        if self._backend is None or not self._backend.installed() or self._member():
-            return False
-        return self._apply()[0]
 
     def lobby(self) -> str:
         return self._lobby
@@ -1836,6 +1848,18 @@ class WireGuardHub(QObject):
         if gone and apply:
             self._apply_later()
         return gone
+
+    def stations_kept(self, nodes) -> tuple:
+        """These stations' places and the lobby as they are now, for ``stations_back``."""
+        names = {STATION_PREFIX + str(n) for n in nodes}
+        return {k: p for k, p in self._book.items().items() if k in names}, self._lobby
+
+    def stations_back(self, kept):
+        """The hub could not be told that they are gone: the same keys at the same addresses, and the same lobby."""
+        peers, lobby = kept
+        self._keep_lobby(lobby)
+        self._book.put_back(peers)
+        self._apply_later()  # it may have taken the list after all, later than was waited for
 
     def apply_peers(self) -> bool:
         """The hub's peers as the book has them now (a worker thread: waits for the SYSTEM task, up to ~60 s)."""

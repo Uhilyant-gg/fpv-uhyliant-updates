@@ -109,6 +109,7 @@ class ArmedMemory:
         self._camera, self._since = "", None  # the last whose(), and since when it is another one
         self._source = ""  # the camera whose word the last one was
         self._heard = False  # seen armed by the last word, not only remembered
+        self._down = {}  # camera -> when its drone was last heard disarmed, if that was its last word
 
     def note(self):
         """At every word of the flight controller."""
@@ -123,6 +124,10 @@ class ArmedMemory:
         hear = getattr(self.elsewhere, "heard", None)
         if self._source and hear is not None:
             hear(self._source, armed)
+        if self._source and armed is False:
+            self._down[self._source] = self._clock()
+        elif armed is True:
+            self._down.pop(self._source, None)
         # Asked at every word, not only an armed one: so it learns when our own flight ended.
         elsewhere = bool(self._source and self.elsewhere(self._source))
         theirs = armed is True and elsewhere
@@ -144,6 +149,13 @@ class ArmedMemory:
         if self._clock() - at > LONGEST_S or (device and self.elsewhere(device)):
             self._seen = None
         return self._seen is not None
+
+    def over(self, camera, since) -> bool:
+        """This station's flight with the camera, begun at ``since``, is known to be over: the last word about its motors
+        in it, or after it, was «disarmed» (an unplugged battery takes nothing back), or another station flies it. Armed
+        or never heard = not known: the drone may still fly."""
+        self.note()
+        return self._down.get(camera, float("-inf")) >= since or bool(self.elsewhere(camera))
 
     def silent(self) -> str:
         """It flies only by what was last heard: «вимкніть мотори» does not help, this text does. "" = no such drone."""

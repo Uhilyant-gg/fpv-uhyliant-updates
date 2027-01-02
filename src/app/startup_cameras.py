@@ -378,6 +378,7 @@ def build(rt):
     rt.restart_allowed = restart_allowed
     account.droneArmed = drone_armed
     account.droneSilent = armed_drone.silent
+    group.flight_over = armed_drone.over
     account.othersFly = group.why_others
     cloud = CloudAccount(
         account,
