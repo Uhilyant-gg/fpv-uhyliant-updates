@@ -390,3 +390,22 @@ def test_a_thread_started_by_another_one_begins_at_once():
     thread.start()
     thread.join(2)
     assert seen == [True]
+
+
+def test_threads_begin_in_the_order_they_were_started(monkeypatch):
+    """Two started back to back: the sleep of the first may end after the second's."""
+    begun, sleep, naps = [], time.sleep, {"first": 0.01, "second": 0.0}
+    monkeypatch.setattr(thread_start.time, "sleep", lambda s: sleep(naps.get(threading.current_thread().name, s)))
+    threads = [threading.Thread(target=begun.append, args=(name,), name=name, daemon=True) for name in naps]
+    for thread in threads:
+        thread_start.start(thread)
+    for thread in threads:
+        thread_start.join(thread, 2)
+    assert begun == ["first", "second"]
+
+
+def test_a_thread_that_never_started_holds_nobody_back():
+    thread_start.lets_go(threading.Thread(target=lambda: None))  # Windows refused it
+    done = threading.Event()
+    thread_start.start(threading.Thread(target=done.set, daemon=True))
+    assert done.wait(1)
