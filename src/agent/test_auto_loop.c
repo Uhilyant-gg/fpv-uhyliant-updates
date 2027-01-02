@@ -31,7 +31,7 @@ static void fresh(int kbps) {
     th_big_since_ms = 0;
     pip_cap_ok = pip_auto = pip_full = pip_low = 0;
     mc_kbps = au_trip = 0;
-    au_high_was = au_raise = au_raise_from = 0;
+    au_high_was = au_raise = au_raise_from = th_keep1 = 0;
     au_start(kbps, 30, W, H);
     au_kbps = kbps;
     au_fps = fps_ceiling(kbps, lim_min_f, 60);
@@ -437,6 +437,7 @@ static void both(int low1, int high1, int low2, int high2) {
     usb_th_on = pip_auto = pip_cap_ok = 1;
     pip_low = low2; pip_full = high2;
     au_kbps = au_good_k = au_high_was = tot_high();
+    one_was = one_high(); two_was = pip_full;
 }
 
 /* Owner 2026-12-25: each camera keeps the limits of the «Авто» it is on. The division is a function of the total alone. */
@@ -975,6 +976,86 @@ static void test_a_raised_limit_climbs_quickly(void) {
     fresh(4096);
 }
 
+/* Trial 2.1.54-rc1, fault 4: camera 1's highest raised 1229 -> 6144 beside a camera 2 at 2048: camera 2 fell to 100 for 4 s. */
+static void raised(void) {
+    both(100, 1229, 100, 2048);
+    clean(30);
+    au_good_k = 8192;  /* proven before the lower limit */
+    lim_max_k = 6144;
+}
+
+static void test_a_raised_limit_keeps_camera_two(void) {
+    raised();
+    CHECK("camera 1's limit raised: camera 2 whole at once, before the next second too", two() == 2048 && one() == 1229);
+    int kept = 1, up = 1, total = au_kbps, s = 0;
+    while (au_kbps < tot_high() && s < 30) {
+        int was = one();
+        clean(1);
+        s++;
+        kept &= two() == 2048;
+        up &= one() >= was && one() <= 6144 && au_kbps <= total * 5 / 4 + 64;
+        total = au_kbps;
+    }
+    CHECK("...and all the way up: the growth is camera 1's, the total as quick as before", kept && up && s <= 8 && one() == 6144);
+    clean(5);
+    CHECK("...at the top both whole", one() == 6144 && two() == 2048);
+
+    raised();
+    clean(2);
+    figures(500, 20, 0);
+    CHECK("a bad second ends it: the small camera gives first, as ever", two() == th_split(au_kbps, 0, 100, 6144, 100, 2048));
+    raised();
+    figures(500, 20, 0);
+    CHECK("...a bad first second too", two() == th_split(au_kbps, 0, 100, 6144, 100, 2048));
+
+    raised();
+    clean(2);
+    total = au_kbps;
+    th_big = 1;
+    CHECK("a swap on the way: camera 2 on the full screen whole, the same total", two() == 2048 && one() == total - 2048);
+    th_big = 0;
+    CHECK("...and back: nobody falls", two() == 2048 && one() == total - 2048);
+
+    raised();
+    clean(2);
+    for (int i = 0; i < 30; i++) figures(0, 20, 1);
+    CHECK("the video lost on the way: the usual division", two() == th_split(au_kbps, 0, 100, 6144, 100, 2048));
+    raised();
+    clean(2);
+    th_outage();
+    au_kbps = tot_low();
+    CHECK("no station on the way: both at their least", two() == TH_LEAST && one() == 100);
+    au_kbps = 3000;
+    CHECK("...and no share kept from before it", two() == 100);
+
+    raised();
+    clean(2);
+    heat_level = 2;
+    int kbps = tot_heat(au_kbps), fps = 30;
+    heat_cap(2, tot_low(), &kbps, &fps);
+    CHECK("a hot chip on the way: the usual division of what it allows", th_two(kbps) == th_split(kbps, 0, 100, 6144, 100, 2048));
+    heat_level = 0;
+
+    raised();
+    lim_min_k = 1500;
+    CHECK("a new lowest over the former highest: inside the new limits", one() >= 1500 && two() >= 100);
+    clean(3);
+    CHECK("...on the way too", one() >= 1500 && two() >= 100 && two() <= 2048);
+    raised();
+    pip_full = 1000;
+    clean(1);
+    CHECK("camera 2's own highest lowered meanwhile: never over it", two() <= 1000);
+    raised();
+    pip_full = 3037;
+    clean(1);
+    CHECK("both limits raised: camera 2 keeps what it had, the growth is camera 1's first", two() == 2048);
+    both(100, 1229, 100, 2048);
+    au_kbps = 2000;  /* not held by the limit: the link's own rate */
+    lim_max_k = 6144;
+    clean(1);
+    CHECK("a weak link, a limit raised: the main video first, as ever", two() == 100);
+}
+
 int main(void) {
     snprintf(au_good_path, sizeof au_good_path, "%s", "uhauto-test.good");
     test_video_lost_steps_down_step_by_step();
@@ -1028,6 +1109,9 @@ int main(void) {
     usb_th_on = 0; th_level = TH_LEVEL_TOP; fresh(4096);
     test_camera_two_beside_a_step_by_hand();
     test_a_raised_limit_climbs_quickly();
+    usb_th_on = 0; th_level = TH_LEVEL_TOP; fresh(4096);
+    test_a_raised_limit_keeps_camera_two();
+    usb_th_on = 0; th_level = TH_LEVEL_TOP; fresh(4096);
     test_what_an_older_firmware_is_told();
     remove(au_good_path);
     printf("%d failure(s)\n", failures);

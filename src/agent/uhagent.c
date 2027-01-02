@@ -399,8 +399,11 @@ static int th_gives(void) {
     if (!usb_th_on || th_level <= 0 || th_shared()) return 0;
     return !th_big || au_kbps <= lim_min_k;
 }
+static int one_was = 0, two_was = 0;    /* each camera's highest in the last second judged... */
+static int th_keep1 = 0, th_keep2 = 0;  /* ...and before the limit being climbed to was raised (th_two; 0 = none) */
 /* An outage takes the second stream down: what it goes back to, and the main video's proven rate before it. */
 static void th_outage(void) {
+    th_keep1 = 0;
     if (th_shared()) return;  /* it is in the total */
     if (th_level > th_back) th_back = th_level;
     if (au_good_k > th_main) th_main = au_good_k;
@@ -2748,8 +2751,24 @@ static int tot_heat(int total) {
     int most = one_high() > pip_full ? one_high() : pip_full;
     return th_shared() && heat_level > 0 && total > most ? most : total;
 }
+static int th_part(int total, int high1, int high2) {
+    return th_split(total, th_big, lim_min_k, high1, two_low(), high2);
+}
+/* While the total climbs after a raised limit (au_raise, and the moment before its first second) camera 2 keeps what it
+ * had: the division by the former highest limits is its least, the growth is camera 1's. Divided by the new ones at once,
+ * camera 1 took the whole total and camera 2 fell to its lowest till the total had climbed (trial 2.1.54-rc1). Any bad
+ * second, an outage or a hot chip: the usual division. */
 static int th_two(int total) {
-    return th_shared() ? th_split(total, th_big, lim_min_k, one_high(), two_low(), pip_full) : 0;
+    if (!th_shared()) return 0;
+    int part = th_part(total, one_high(), pip_full), h1 = au_raise ? th_keep1 : 0, h2 = th_keep2;
+    if (!au_raise && au_high_was > 0 && tot_high() > au_high_was && au_kbps >= au_high_was) { h1 = one_was; h2 = two_was; }
+    if (h1 <= 0 || heat_level > 0) return part;
+    if (h1 < lim_min_k) h1 = lim_min_k;
+    if (h1 > one_high()) h1 = one_high();
+    if (h2 < two_low()) h2 = two_low();
+    if (h2 > pip_full) h2 = pip_full;
+    int kept = th_part(total, h1, h2);
+    return kept > part ? kept : part;
 }
 static int round64(double kbps) { return (int)((kbps / 64.0) + 0.5) * 64; }
 
@@ -2830,7 +2849,9 @@ static void au_start(int kbps, int fps, int w, int h) {
     au_fps = fps_ceiling(au_kbps, lim_min_f, fhigh);
     au_bad = au_good = 0;
     au_high_was = high;
-    au_raise = au_raise_from = 0;
+    au_raise = au_raise_from = th_keep1 = 0;
+    one_was = one_high();
+    two_was = pip_full;
     au_clean_run = au_episode_short = au_trip = au_trip_n = au_row = au_row_steps = 0;
     au_reason = AR_START; au_why = 0; au_trend = 0;
     au_fast = 1;
@@ -2972,11 +2993,14 @@ static void au_second(int w, int h) {
     }
     if (why && !back) au_fast = au_raise = 0;  /* the quick climb ends at the first bad second */
     if (high > au_high_was && au_high_was > 0 && au_kbps >= au_high_was && !why) {
+        if (!au_raise) { th_keep1 = one_was; th_keep2 = two_was; }
         au_fast = au_raise = 1;
         au_raise_from = 0;
         au_target = au_good_k;
     }
     au_high_was = high;
+    one_was = one_high();
+    two_was = pip_full;
     if (!au_fast) au_raise = 0;
     /* The pilot may have moved the limits: inside them at once. */
     int k0 = au_kbps, f0 = au_fps;
