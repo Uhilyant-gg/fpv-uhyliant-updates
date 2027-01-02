@@ -1455,7 +1455,7 @@ class GroupRuntime(QObject):
         if active:
             code, body = self._state.flight(node, active, True, mark)
             result['refused'] = body.get('flyingBy', '') if code == 409 else ''
-        result['cameras'] = self._state.cameras()
+        result['cameras'] = self._state.cameras(self._state.node_id)
         result['removed'] = self._state.removed_cameras()
         return result
 

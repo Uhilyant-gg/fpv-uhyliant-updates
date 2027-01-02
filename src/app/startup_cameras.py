@@ -624,6 +624,10 @@ def build(rt):
     # A group of this PC the station is not on goes only when none of its cameras is flown over this PC's hub.
     group.ask_camera = lambda address: group_in_air.ask_camera(address, dish_shell, camera_agent.own_id())
     armed_drone.elsewhere.only_watches = camera_agent.video_elsewhere  # a drone only watched here is not ours
+    armed_drone.alive_at = lambda c: camera_agent._status_at if c == camera_agent._device else 0.0
+    armed_drone.arm_on = lambda c: (
+        camera_agent.enabled and c == camera_agent._device and camera_agent._arm_switch_on()
+    )
     # A camera that has only just started names nobody: that is no word about a pilot.
     armed_drone.elsewhere.flown_elsewhere = lambda c: (
         camera_agent.flown_word(c) == 'fresh' and not camera_agent.flown_unsure(c)

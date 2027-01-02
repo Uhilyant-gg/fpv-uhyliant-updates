@@ -1854,9 +1854,11 @@ class WireGuardHub(QObject):
         names = {STATION_PREFIX + str(n) for n in nodes}
         return {k: p for k, p in self._book.items().items() if k in names}, self._lobby
 
-    def stations_back(self, kept):
-        """The hub could not be told that they are gone: the same keys at the same addresses, and the same lobby."""
+    def stations_back(self, kept, members):
+        """The hub could not be told that they are gone: the same keys at the same addresses, and the same lobby. Only
+        who is still of ``members``."""
         peers, lobby = kept
+        peers = {k: p for k, p in peers.items() if k[len(STATION_PREFIX) :] in members}
         self._keep_lobby(lobby)
         self._book.put_back(peers)
         self._apply_later()  # it may have taken the list after all, later than was waited for

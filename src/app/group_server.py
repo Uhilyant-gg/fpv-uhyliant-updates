@@ -240,7 +240,7 @@ class GroupServerState:
             self.data = {}
         # A flight kept from before a restart holds no longer than a fresh one, also when the PC's clock was set back.
         latest, cut = self.clock() + FLIGHT_HOLD, False
-        for flight in (self.data.get('flights') or {}).values():
+        for _camera, flight in self._all_flights():
             if isinstance(flight, dict) and flight.get('until', 0) > latest:
                 flight['until'], cut = latest, True
         self.data.setdefault('members', {})
@@ -431,7 +431,7 @@ class GroupServerState:
         if not last:
             with self.lock:
                 if not self.data.get('created'):  # else a new group was made here meanwhile
-                    hub.stations_back(on_hub)
+                    hub.stations_back(on_hub, set(self.data['members']))  # not who was removed meanwhile
                     self.data.update(group)
                     if secret:
                         self.keys['wgSecret'] = secret
@@ -842,10 +842,14 @@ class GroupServerState:
                 self.save()
             return 200, {'stationName': name}
 
-    def cameras(self):
+    def cameras(self, node=''):
+        """``node``: who asks. A camera that another station flies too is never told as flown by him alone (_set_aside)."""
         with self.lock:
             now = self.clock()
-            flights = {cid: f for cid, f in self.data.setdefault('flights', {}).items() if f.get('until', 0) > now}
+            flights = {}
+            for cid, f in self._all_flights():
+                if f.get('until', 0) > now and (cid not in flights or flights[cid]['node'] == node):
+                    flights[cid] = f
             out = []
             for record in self.data.setdefault('cameras', {}).values():
                 item = dict(record)
@@ -993,10 +997,16 @@ class GroupServerState:
             if mark and not active:
                 self._ended[(node, camera_id)] = mark
             if current and current.get('until', 0) > now and current['node'] != node:
+                self._word_aside(node, camera_id, active, mark)
                 return 409, {'error': 'busy', 'flyingBy': current['callsign']}
             if active and mark and self._ended.get((node, camera_id)) == mark:
                 return 200, {'ok': True}  # it has ended: this word was on its way longer than the one of its end
+            if not active:
+                self._word_aside(node, camera_id, active, mark)
             if active:
+                if current and current.get('node') != node:
+                    self._set_aside(camera_id, current['node'], current)
+                self._set_aside(camera_id, node, None)
                 taken = not current or current.get('until', 0) <= now or current.get('node') != node
                 flights[camera_id] = {
                     'node': node,
@@ -1011,6 +1021,45 @@ class GroupServerState:
                     flights.pop(camera_id)
                     self._keep_flights()
             return 200, {'ok': True}
+
+    # A station that only looks says the same «active» as a pilot, and after FLIGHT_HOLD s of his silence it takes his
+    # entry. He may still fly (review of PR 1101), so his own is kept aside until he says that it ended or FLIGHT_S is over.
+    def _set_aside(self, camera_id, node, flight):
+        """``flight`` None: no longer. Replaced, never changed inside: read without the lock too."""
+        aside = self.data.setdefault('flightsAside', {})
+        oldest = self.clock() + FLIGHT_HOLD - who_flies.FLIGHT_S
+        kept = {n: f for n, f in (aside.get(camera_id) or {}).items() if n != node and f.get('until', 0) > oldest}
+        if flight is not None:
+            kept[node] = flight
+        if kept:
+            aside[camera_id] = kept
+        else:
+            aside.pop(camera_id, None)
+
+    def _word_aside(self, node, camera_id, active, mark):
+        """A word of a station whose entry another one took: «active» holds his place on, his own end ends it."""
+        flight = (self.data.get('flightsAside') or {}).get(camera_id, {}).get(node)
+        if flight is None:
+            return
+        now = self.clock()
+        if active:
+            if mark and self._ended.get((node, camera_id)) == mark:
+                return
+            self._set_aside(camera_id, node, dict(flight, until=now + FLIGHT_HOLD, mark=mark))
+            if 0 <= now - self._flights_kept < FLIGHT_KEEP_S:
+                return
+        elif not mark or flight.get('mark', '') in ('', mark):
+            self._set_aside(camera_id, node, None)
+        else:
+            return
+        self._keep_flights()
+
+    def _all_flights(self) -> list:
+        """[(camera, flight)]: the entries and those kept aside. No lock."""
+        out = list(dict(self.data.get('flights') or {}).items())
+        for camera, kept in dict(self.data.get('flightsAside') or {}).items():
+            out += [(camera, flight) for flight in dict(kept).values()]
+        return out
 
     # --- who may log in to the group's cameras (audit 2026-12-15, №5) -------------------
     def ssh_keys(self, node, key=''):
@@ -1041,7 +1090,10 @@ class GroupServerState:
         flight = self.data.setdefault('flights', {}).get(camera_id)
         if flight and flight.get('until', 0) > self.clock() and flight.get('node') != node:
             return flight.get('callsign', '') or '?'
-        return ''
+        # ... or flies it while a viewer has the entry (_set_aside).
+        aside = dict(self.data.get('flightsAside') or {}).get(camera_id, {})
+        kept = (f.get('callsign') or '?' for n, f in aside.items() if n != node and f.get('until', 0) > self.clock())
+        return next(kept, '')
 
     def _key_journal(self, node, camera_id, action, result):
         """Every change of a camera's hub key, kept on the server (the last KEY_JOURNAL)."""
@@ -1175,7 +1227,7 @@ class GroupServerState:
         """The stations that hold a camera for a flight now: nothing of theirs is changed until they land."""
         with self.lock:
             now = self.clock()
-            return {f.get('node') for f in self.data.get('flights', {}).values() if f.get('until', 0) > now}
+            return {f.get('node') for _camera, f in self._all_flights() if f.get('until', 0) > now}
 
     def silent_flights(self, email=None, node=None) -> dict:
         """{camera: (who, seconds)}: a station of the group flew it and has not said that the flight ended (this PC
@@ -1183,24 +1235,28 @@ class GroupServerState:
         not a landed one, on a weak link its word of the flight is what gets lost (third review of PR 1098). Not known
         is not «nobody», and not for ever: as of every silent pilot (who_flies.FLIGHT_S).
         No lock, as ``others_flying``: the screen's thread asks it too."""
-        if not self.data.get('created'):
-            return {}
-        out, now, members = {}, self.clock(), dict(self.data.get('members') or {})
-        for camera, flight in dict(self.data.get('flights') or {}).items():
+        out, members = {}, dict(self.data.get('members') or {})
+        for camera, n, left in self._silent():
+            m = members.get(n) or {}
+            if (node is None or n == node) and (email is None or m.get('email') == norm_email(email)):
+                if left > out.get(camera, ('', 0))[1]:
+                    out[camera] = (m.get('callsign') or m.get('stationName') or 'інша станція', left)
+        return out
+
+    def _silent(self) -> list:
+        """[(camera, station, seconds)] of ``silent_flights``: a camera may have two, one of them kept aside."""
+        out, now = [], self.clock()
+        for camera, flight in self._all_flights() if self.data.get('created') else ():
             n, until = flight.get('node'), flight.get('until', 0)
             left = until - FLIGHT_HOLD + who_flies.FLIGHT_S - now
-            m = members.get(n) or {}
-            if n in (self.node_id, None) or until > now or left <= 0:
-                continue
-            if (node is None or n == node) and (email is None or m.get('email') == norm_email(email)):
-                out[camera] = (m.get('callsign') or m.get('stationName') or 'інша станція', left)
+            if n not in (self.node_id, None) and until <= now and left > 0:
+                out.append((camera, n, left))
         return out
 
     def silent_nodes(self) -> set:
         """The stations of ``silent_flights``: not taken off the hub until then either."""
         with self.lock:
-            flights = self.data.get('flights') or {}
-            return {flights[camera].get('node') for camera in self.silent_flights()}
+            return {n for _camera, n, _left in self._silent()}
 
     def flying_names(self, email=None, node=None) -> str:
         """Who of the group flies now, except this PC itself ('' = nobody): all, one pilot's stations or one station."""
@@ -1219,7 +1275,7 @@ class GroupServerState:
             return ''
         now, members = self.clock(), dict(self.data.get('members') or {})
         names = []
-        for flight in dict(self.data.get('flights') or {}).values():
+        for _camera, flight in self._all_flights():
             if flight.get('until', 0) > now and flight.get('node') not in (self.node_id, None):
                 m = members.get(flight['node']) or {}
                 names.append(m.get('callsign') or m.get('stationName') or 'інша станція')
@@ -1360,7 +1416,7 @@ def make_handler(state, node_of, member_of=None):
                 return self._answer(
                     200,
                     {
-                        'cameras': state.cameras(),
+                        'cameras': state.cameras(member),
                         'removed': state.removed_cameras(),
                         'serverName': state.data.get('name', ''),
                         'serverOwner': state.owner_callsign(),
