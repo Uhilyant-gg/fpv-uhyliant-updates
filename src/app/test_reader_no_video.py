@@ -59,6 +59,9 @@ def test_the_pilot_is_judged_as_before():
     monitor.setActive(True)
     run(5, frames=True)
     run(LOST_AFTER_S + 2 * PHOTO_EVERY_S + 1)
+    until = time.monotonic() + 5  # the photo is taken by a thread of its own
+    while not asked["photo"] and time.monotonic() < until:
+        time.sleep(0.01)
     assert monitor.lost and not monitor.videoElsewhere and asked["photo"] >= 1 and asked["retry"] >= 1
 
 

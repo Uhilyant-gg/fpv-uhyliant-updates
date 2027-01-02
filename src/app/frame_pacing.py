@@ -7,6 +7,14 @@ small buffer that follows how unevenly the frames arrive: 10 ms on a clean link,
 frame that comes later than its moment is shown at once (never held back further), the newest one wins when
 several are due.
 
+The stream's clock is not always real time: the camera's encoder steps it by the SENSOR's frame for every frame it
+sends, so at 15 of 30 frames a second it runs at half speed (at 10 at a third). Taken as real time, every frame was due
+up to a second ago, shown at once and unevenly (every flight at 15 frames, 2026-12-28…2027-01-01). Its rate is
+therefore measured from the same two seconds of arrivals.
+
+The moments are on CLOCK, time.perf_counter: time.monotonic moves in steps of 15.6 ms on Windows (Python 3.11), a whole
+frame at 60 a second, and the pacing itself then made an even stream uneven (O7).
+
 FramePacer is the clock arithmetic (no threads, tested on its own); Presenter is the thread that waits for each
 frame's moment and hands the frame on.
 """
@@ -19,20 +27,22 @@ from collections import deque
 
 import thread_start
 
+CLOCK = time.perf_counter  # every moment here, in stream_sync and in the player is on this clock
 MIN_BUFFER_S = 0.010
 MAX_BUFFER_S = 0.030
 WINDOW_S = 2.0  # how far back the arrival times are looked at
 JUMP_S = 1.0  # the stream's clock jumped (a new stream, the camera restarted): start over
+RATE_SPAN_S = 0.5  # the stream's rate is measured over at least this long
 QUEUE_MAX = 4  # frames waiting for their moment, at most (more: the oldest go)
 
 
 class FramePacer:
     """When to show a frame: its stream time + the smallest network delay seen lately + the buffer."""
 
-    def __init__(self, clock=time.monotonic, min_s=MIN_BUFFER_S, max_s=MAX_BUFFER_S, window_s=WINDOW_S):
+    def __init__(self, clock=CLOCK, min_s=MIN_BUFFER_S, max_s=MAX_BUFFER_S, window_s=WINDOW_S):
         self._clock = clock
         self.min_s, self.max_s, self.window_s = min_s, max_s, window_s
-        self._seen: deque = deque()  # (arrived, arrived − stream time)
+        self._seen: deque = deque()  # (arrived, stream time)
         self.buffer_s = min_s
 
     def reset(self):
@@ -40,28 +50,57 @@ class FramePacer:
         self.buffer_s = self.min_s
 
     def due(self, media_time, now=None) -> float:
-        """The monotonic moment to show the frame decoded ``now`` whose stream time is ``media_time`` (seconds);
+        """The moment (on CLOCK) to show the frame decoded ``now`` whose stream time is ``media_time`` (seconds);
         ``now`` when the frame has no stream time."""
         now = self._clock() if now is None else now
         if media_time is None:
             return now
-        offset = now - float(media_time)
-        if self._seen and abs(offset - min(o for _, o in self._seen)) > JUMP_S:
-            self.reset()
-        self._seen.append((now, offset))
+        media = float(media_time)
+        if self._seen:
+            arrived, before = self._seen[-1]
+            if abs((now - media) - (arrived - before)) > JUMP_S:
+                self.reset()
+        self._seen.append((now, media))
         while self._seen and self._seen[0][0] < now - self.window_s:
             self._seen.popleft()
-        base = min(o for _, o in self._seen)
-        late = sorted(o - base for _, o in self._seen)
-        # How late the frames come against the earliest: 95 of 100 fit into the buffer.
-        self.buffer_s = min(self.max_s, max(self.min_s, late[int(0.95 * (len(late) - 1))]))
-        return float(media_time) + base + self.buffer_s
+        base, late = self._lateness(media, 1.0)
+        if late > self.min_s:
+            # Another clock rate only when it explains at least half of the lateness: a network delay that steps or
+            # swings does not become a clock. Either way no frame is due later than now + the buffer.
+            rate = self._rate()
+            if rate is not None:
+                other, less = self._lateness(media, rate)
+                if less < late / 2:
+                    base, late = other, less
+        self.buffer_s = min(self.max_s, max(self.min_s, late))
+        return base + self.buffer_s
+
+    def _lateness(self, media, rate) -> tuple[float, float]:
+        """(the earliest moment the link brings the frame of ``media``, by how much 95 of 100 frames come later than
+        that), with ``rate`` seconds of real time in a second of the stream."""
+        at = [arrived + rate * (media - m) for arrived, m in self._seen]
+        base = min(at)
+        late = sorted(t - base for t in at)
+        return base, late[int(0.95 * (len(late) - 1))]
+
+    def _rate(self):
+        """Seconds of real time in a second of the stream (least squares over the window); None = too little seen."""
+        seen = self._seen
+        if seen[-1][0] - seen[0][0] < RATE_SPAN_S:
+            return None
+        mean_t = sum(t for t, _ in seen) / len(seen)
+        mean_m = sum(m for _, m in seen) / len(seen)
+        spread = sum((m - mean_m) ** 2 for _, m in seen)
+        if spread <= 0:
+            return None
+        rate = sum((t - mean_t) * (m - mean_m) for t, m in seen) / spread
+        return rate if rate > 0 else None
 
 
 class Presenter:
     """A thread that calls ``show(item)`` at each item's moment; when several are due at once, only the newest."""
 
-    def __init__(self, show, clock=time.monotonic, sleep=time.sleep, name="video-pacer"):
+    def __init__(self, show, clock=CLOCK, sleep=time.sleep, name="video-pacer"):
         self._show, self._clock, self._sleep = show, clock, sleep
         self._queue: deque = deque()  # (due, item), in the order pushed
         self._wake = threading.Condition()

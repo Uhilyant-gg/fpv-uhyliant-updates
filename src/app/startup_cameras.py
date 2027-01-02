@@ -9,6 +9,7 @@ import low_latency_player
 import push_video
 import video_presets
 import video_starved
+import who_flies
 from app_paths import ACCOUNT_DATA, PERSONAL_DATA
 from connection_profiles import ConnectionStore
 from connections_runtime import ConnectionsRuntime
@@ -633,6 +634,8 @@ def build(rt):
         camera_agent.flown_word(c) == 'fresh' and not camera_agent.flown_unsure(c)
     )
     camera_agent.group_unsure = group.flyer_unknown
+    group.holds_controls = lambda c: who_flies.holds(camera_agent, c)
+    camera_agent.changed.connect(group.controlsChanged)
     connections.listed_elsewhere = camera_agent.listed_elsewhere
     connections.leave_alone = fc_link.leave_alone = camera_prepare.leave_alone = camera_agent.leave_alone
     connections.flown_by_other = camera_prepare.flown_by_other = camera_agent.flown_by_other

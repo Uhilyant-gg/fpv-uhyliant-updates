@@ -71,7 +71,7 @@ class _Place:
         self._spawn()
 
     def _spawn(self):
-        self._thread = threading.Thread(target=self._run, name="flight-files", daemon=True)
+        self._thread = thread_start.lets_go(threading.Thread(target=self._run, name="flight-files", daemon=True))
         try:
             self._thread.start()
         except thread_start.NO_THREAD as error:  # no memory for a thread: written by whoever adds a line, as before
