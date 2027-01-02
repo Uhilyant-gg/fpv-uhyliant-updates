@@ -462,6 +462,10 @@ class CameraPasswords(QObject):
         order = [own, key] if self._listed(device_id) else [key, own]
         return [("root", k) for k in order if k] + self._old_logins()
 
+    def key_unreadable(self) -> bool:
+        """Windows gives the station none of its keys to the cameras (nor lets it make one)."""
+        return self.ssh_key is not None and not self._key() and not (self.pc_key is not None and self.pc_key.login())
+
     def _old_logins(self) -> list:
         old = getattr(self.ssh_key, "old_logins", None)
         return [("root", k) for k in old()] if callable(old) else []
