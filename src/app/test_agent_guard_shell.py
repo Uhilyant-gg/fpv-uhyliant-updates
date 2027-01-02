@@ -131,27 +131,39 @@ def test_unpark_only_the_own_file(cam):
 
 @pytest.mark.parametrize("command", ("STOP", "PARK"))
 def test_stop_and_park_touch_only_this_stations_agent(cam, command):
-    """A station that quits logs in late: another one has the drone by now (its agent flies, or is just being put)."""
+    """A station's login comes late: another one has the drone by now (its agent flies, or is just being put)."""
     text = getattr(ca, command)
+    cam.agent(4999999, STEERS)
     named = "control=2\nowner_name=ПК А\n"  # a station without a secret of its own
 
-    def done(me, name, session, coming=""):
-        for file, lines in (("uhagent.session", session), ("uhagent.session.next", coming)):
+    def done(me, name, session, pilot=None, at=999, claim=""):
+        for file, lines in (
+            ("uhagent.session", session),
+            ("uhagent.armed", "" if pilot is None else f"armed=u\nat={at}\nfly=1\npilot={pilot}\n"),
+            ("uhagent.claim", claim),
+        ):
             (cam.path / "tmp" / file).unlink(missing_ok=True)
             if lines:
                 cam.file(file, lines)
-        assert cam.run(ca.own_agent_only(me, name) + text)[0] == 0
+        code, out = cam.run("kill() { echo killed $1; }; " + ca.own_agent_only(me, name) + text)
+        assert code == 0
         left = cam.path / "tmp" / "uhagent.session"
-        if session and left.exists() and left.read_bytes() == session.encode():
-            assert not coming or (cam.path / "tmp" / "uhagent.session.next").exists()
-            return False
-        return True
+        touched = bool(session) and (not left.exists() or left.read_bytes() != session.encode())
+        assert ("killed 4999999" in out) == (touched and command == "STOP"), out
+        return touched
 
-    assert ca.SESSION_NEXT == "/tmp/uhagent.session.next"
-    assert done(ID_A, "ПК А", SESSION_A)
-    assert done(ID_A, "інша назва", SESSION_A)
-    assert not done(ID_B, "ПК Б", SESSION_A)
-    assert not done(ID_B, "ПК А", SESSION_A), "the same name, another station"
-    assert not done("", "ПК А", SESSION_A)
-    assert done("", "ПК А", named) and not done(ID_B, "ПК Б", named)
-    assert not done(ID_A, "ПК А", SESSION_A, SESSION_A.replace(ID_A, ID_B)), "another station starts its agent now"
+    # No word of the agent (before 2.1.54, or a stale one): the session's owner.
+    for old in ({}, {"pilot": ID_B, "at": 900}, {"pilot": ""}):
+        assert done(ID_A, "ПК А", SESSION_A, **old) and done(ID_A, "інша назва", SESSION_A, **old)
+        assert not done(ID_B, "ПК Б", SESSION_A, **old)
+        assert not done(ID_B, "ПК А", SESSION_A, **old), "the same name, another station"
+        assert not done("0", "ПК А", SESSION_A, **old)
+        assert done("0", "ПК А", named, **old) and not done(ID_B, "ПК Б", named, **old)
+    # The agent says who its pilot is; the session names him only after a login of his own.
+    assert not done(ID_A, "ПК А", SESSION_A, pilot=ID_B), "the new pilot has not written his note yet"
+    assert done(ID_B, "ПК Б", SESSION_A, pilot=ID_B), "his note was lost: still his own agent"
+    # Another station puts its agent there now: the word is the killed agent's.
+    other = f"at=990\nowner={ID_B}ПК Б\n"
+    assert not done(ID_A, "ПК А", SESSION_A, pilot=ID_A, claim=other)
+    assert done(ID_A, "ПК А", SESSION_A, pilot=ID_A, claim=other.replace("990", "900")), "long over"
+    assert done(ID_A, "ПК А", SESSION_A, pilot=ID_A, claim=f"at=990\nowner={ID_A}ПК А\n")

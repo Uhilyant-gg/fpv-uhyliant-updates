@@ -305,25 +305,34 @@ ROM_START = start_text(ROM_AGENT)  # the image's own agent, while /usr/bin/uhage
 # and without the controls; the station puts the port in once the camera has settled.
 _NO_FC_SED = "sed -i -e '/^port=/d' -e '/^baud=/d' -e '/^protocol=/d' -e 's/^control=.*/control=0/'"
 NO_FC = f"{_NO_FC_SED} {SESSION_NEXT} 2>/dev/null; {_NO_FC_SED} {CONF}"
-STOP = f"{KILL_AGENTS}; rm -f {CONF} {INIT} {PID_FILE} {SESSION} {SESSION_NEXT}; true"
+# Before it: own_agent_only, and the files of a start that broke off (camera_agent._drop_own_files: never another station's).
+STOP = f"{KILL_AGENTS}; rm -f {INIT} {PID_FILE} {SESSION}; true"
 # The station quits on the ground: its agent stays (status only); the camera's session says «no controls», so another
 # station may replace it once nobody talks to it any more (agent_guard). Taken back by its own station: unpark_command.
 PARK = f"[ -f {SESSION} ] && sed -i 's/^control=.*/control=0/' {SESSION}; true"
 
 
 def own_agent_only(me: str, name: str) -> str:
-    """Shell text before STOP or PARK, in the same command: it ends here, with nothing done, when the camera's session
-    (or one just put for a start) is another station's. A slow login of a station that quits may reach the camera after
-    another one took the drone: that one's flying agent would be killed, or marked as parked."""
+    """Shell text before STOP or PARK, in the same command: it ends here, with nothing done, when the agent is another
+    station's by now. A slow login of a station that quits or opens another camera may reach this one after another
+    station took the drone: that one's flying agent would be killed, or marked as parked.
+
+    The agent's own word comes first (it names its pilot the moment that changes; 2.1.54); the new pilot writes the
+    session's owner over a login of its own, maybe seconds later. Without a fresh word the session's owner counts.
+    Nothing either while another station is putting its agent there (CLAIM): the word is the killed agent's for a moment."""
     import shlex
+
+    from camera_outgoing import PILOT_FRESH_S, PILOT_NOTE
 
     return (
         f"uh_own={shlex.quote(me)}; uh_name={shlex.quote(name)}; "
-        f"for uh_f in {SESSION} {SESSION_NEXT}; do "
-        'uh_o=$(sed -n "s/^owner=//p" $uh_f 2>/dev/null | tail -n 1); '
-        'uh_n=$(sed -n "s/^owner_name=//p" $uh_f 2>/dev/null | tail -n 1); '
-        '[ -z "$uh_o$uh_n" ] || [ -n "$uh_o" -a "$uh_o" = "$uh_own" ] || [ -z "$uh_o" -a "$uh_n" = "$uh_name" ] '
-        "|| exit 0; done; "
+        'uh_v() { sed -n "s/^$1=//p" "$2" 2>/dev/null | tail -n 1; }; '
+        f"uh_p=$(uh_v pilot {PILOT_NOTE}); uh_t=$(uh_v at {PILOT_NOTE}); uh_now=$(cut -d. -f1 /proc/uptime); "
+        f"uh_o=$(uh_v owner {CLAIM}); uh_c=$(uh_v at {CLAIM}); "
+        f'[ -z "$uh_o" ] || [ "$uh_o" = "$uh_own$uh_name" ] || [ $((uh_now - ${{uh_c:-0}})) -gt {CLAIM_S} ] || exit 0; '
+        f'if [ -n "$uh_p" ] && [ $((uh_now - ${{uh_t:-0}})) -le {PILOT_FRESH_S} ]; then [ "$uh_p" = "$uh_own" ] || exit 0; '
+        f"else uh_o=$(uh_v owner {SESSION}); uh_n=$(uh_v owner_name {SESSION}); "
+        '[ -z "$uh_o$uh_n" ] || [ "$uh_o" = "$uh_own" ] || [ -z "$uh_o" -a "$uh_n" = "$uh_name" ] || exit 0; fi; '
     )
 
 

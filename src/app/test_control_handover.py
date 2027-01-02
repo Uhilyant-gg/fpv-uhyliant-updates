@@ -1509,6 +1509,43 @@ def turn(station_):
     station_._read_answers()
 
 
+@pytest.mark.parametrize("taken", (False, True))
+def test_a_late_stop_never_reaches_the_new_pilots_agent(tmp_path, taken):
+    """A on its home screen opens another camera; its login to this one is slow. B opens its flight here meanwhile: the
+    agent is B's at once, the camera's note names it only after B's own login."""
+    from test_agent_guard_shell import SH, STEERS, Cam
+
+    if not SH:
+        pytest.skip("no sh")
+    world, (a, shell_a, _), (b, *_) = pilot_and_reader(tmp_path)
+    home(a)
+    late = []
+    a._run = lambda work, *_: late.append(work)
+    b._run = lambda *_: None  # B's note is not written yet
+    a._devices.activeId = "other"
+    shell_a.ran.clear()
+    for _ in range(4):
+        a._off_done()
+        a._ask_status()
+    b._devices.activeId = "cam"
+    b._open_at = -1e9
+    if taken:
+        turn(b)
+        turn(b)
+    assert world.agent.pilot == (b if taken else a)._me() and world.said("owner") == a._me()
+    for work in late:
+        work()
+    stops = [c for c in shell_a.ran if c.endswith(ca.STOP)]
+    assert len(stops) == 1
+    (tmp_path / "camera").mkdir()
+    cam = Cam(tmp_path / "camera")
+    cam.file("uhagent.session", world.session_file)
+    cam.file("uhagent.armed", f"armed=0\nat=1000\nfly=0\npilot={world.agent.pilot}\n")
+    cam.agent(4999999, STEERS)
+    _code, out = cam.run("kill() { echo killed $1; }; " + stops[0])
+    assert ("killed" in out) == (not taken) == (not (cam.path / "tmp" / "uhagent.session").exists())
+
+
 def test_who_opens_the_flight_is_the_pilot(tmp_path):
     world, (a, *_), (b, _sb, link_b) = pilot_and_reader(tmp_path)
     taken = []
