@@ -102,7 +102,6 @@ DISTINCT = 0.06  # … and it must match this much better than anywhere else nea
 LEARN = 0.25  # how much of the new look is taken in a sure frame
 FLAT = 3.0  # a look whose brightness varies less than this (0..255) is no object
 COAST = 40  # frames it goes on as it moved while not seen (behind a tree), then lost
-DARK = 3  # frames in a row the picture's motion, known until then, is not (a jolt, a smear): its look is not asked
 FIND_EVERY = 2  # while lost it is looked for every N-th frame
 FIND_GOOD = 0.78  # a match this sure brings a lost object back …
 FIND_DISTINCT = 0.1  # … when it is this much better than anywhere else in the searched part
@@ -1190,7 +1189,6 @@ class ObjectTracker:
         self._over = (0.0, 0.0)  # how the ground went since (pixels of the frame)
         self._empty = 0  # frames in a row the place of the click was seen empty of it
         self._rode = RODE + 1  # frames since it was last put where its motion is
-        self._dark = DARK  # frames in a row the picture's motion is not known (never known yet: as many as it takes)
         self._held = 0  # sure frames its look has stood on the ground by itself, not put where its motion is
         self._held_at = (0.0, 0.0)
         self._put = (0.0, 0.0)  # where its motion last put it, taken along with the ground since
@@ -1604,21 +1602,8 @@ class ObjectTracker:
         if self._in_mask(gx, gy, w, h):
             return self._coast(gx, gy)
         radius = (RADIUS if moved is not None and self.weak == 0 else RADIUS_WIDE) * k
-        self._dark = self._dark + 1 if moved is None else 0
         if moved is None:
             self._way = []
-            # where its motion last put it is taken along with the ground — not over this frame: that place is not
-            # known any more, and a sure look is not held against it
-            self._rode = RODE + 1
-            if self._dark <= DARK:
-                # A frame that cannot be laid onto the last one (a jolt, a smear), between frames that can: nothing
-                # says where the object should be in it, so nothing says a place its look is found at is one it cannot
-                # have got to — every such check counts from the picture's motion —, and the look is sought twice as
-                # far around. Ground that looks like a small object took the mark at once there, 47 px away (640, fox,
-                # a 4-px car at 0.5 px a frame, the camera trembling). The mark goes on as it moved for the moment,
-                # the next frame says where it is. (A picture whose motion was never known — open water — has no such
-                # moment: there the look is all there is, as before.)
-                return self._coast(gx, gy)
         else:
             self._over = (self._over[0] + moved[0] * k, self._over[1] + moved[1] * k)
             self._put = (self._put[0] + moved[0] * k, self._put[1] + moved[1] * k)

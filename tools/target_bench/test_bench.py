@@ -226,3 +226,41 @@ def test_a_vehicle_that_stood_at_the_click_and_drove_off_is_followed():
     row = stood.track((640, "field", 4, 0.5, 0.5, "hover"), ("judge", "no judge"))
     assert row["judge"]["held"] and row["judge"]["hit"] >= 95.0, row
     assert not stood.worse(row), row
+
+
+# One scene a cell is a lot there: a small thing, the camera trembling — a pixel of the click decides (stood.py
+# --near --clicks N). The meter itself: its cells, the mean over the clicks, what it names.
+def test_the_near_grid_is_the_cells_one_scene_says_little_about():
+    from target_bench import stood
+
+    grid = list(stood.near(("fox", "forest")))
+    assert len(grid) == 96 and len(set(grid)) == 96
+    assert {case[5] for case in grid} == {"vibe"} and {case[2] for case in grid} == {3, 4, 5, 6}
+    assert sum(case[0] == 640 for case in grid) == 48
+    assert len(set(stood.CLICKS)) == 9 and stood.CLICKS[0] == (0, 0)
+    assert max(max(abs(dx), abs(dy)) for dx, dy in stood.CLICKS) == 1  # (a frame pixel aside, not more)
+
+
+def test_a_scene_clicked_a_pixel_aside_gives_the_mean_and_every_click():
+    from target_bench import stood
+
+    case = (640, "field", 4, 0.5, 0.5, "vibe")
+    one = stood.track(case, ("no judge",))["no judge"]
+    three = stood.track(case, ("no judge",), clicks=3)["no judge"]
+    assert "each" not in one and len(three["each"]) == 3
+    assert three["each"][0] == one["hit"]  # (the first click is the scene's own)
+    assert abs(three["hit"] - sum(three["each"]) / 3) < 1e-9
+
+
+def test_the_near_table_names_a_cell_only_beyond_what_chance_does():
+    from target_bench import stood
+
+    def row(px, judge, blind, bare):
+        ways = {"judge": judge, "blind": blind, "no judge": bare}
+        return {"case": [640, "fox", px, 0.2, 0.5, "vibe"], **{way: {"hit": hit, "each": [hit]} for way, hit in ways.items()}}
+
+    text = stood.near_table([row(4, 80.0, 95.0, 90.0), row(5, 79.0, 60.0, 90.0)]).splitlines()
+    assert "BELOW" not in text[0]  # (ten points below: what five clicks wander by themselves)
+    assert text[1].count("BELOW") == 2
+    assert "mean of 2 cells: judge 79.5, blind 77.5, no judge 90.0" in text[2]
+    assert text[3].endswith("judge 1, blind 1")
