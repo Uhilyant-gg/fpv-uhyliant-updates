@@ -988,6 +988,7 @@ class FakeAgent:
         self.says_steer = True  # False: an agent before 2.1.54 (any packet of the pilot's counts, and no «uh_steer»)
         self.offer = None
         self.changes = 0
+        self.boot = None  # the camera image's own agent: when it began; no controls in it, no pilot known, «not asked»
         self.home = False  # the pilot's station sits on its home screen (its status request asks for the video's pause)
         self.armed = False  # None: the agent cannot tell (CRSF, or nobody asks the controller)
         self.arm_read = None  # when set: a controller that only answers questions, and when it was asked last
@@ -1044,7 +1045,13 @@ class FakeAgent:
             silent = now - self.slots[self.pilot]["heard"]
             state = 1 if silent <= 0.5 else 2 if silent <= 0.5 + self.hold_s else 3
             return status_bytes(
-                seq, metrics=self._lines(now).encode(), key=slot["key"], fec=(0, 16, 0, 0, 0, 0), state=state
+                seq,
+                metrics=self._lines(now).encode(),
+                key=slot["key"],
+                fec=(0, 16 if self.boot is None else 0, 0, 0, 0, 0),
+                state=state,
+                control=int(self.boot is None),
+                uptime=3600 if self.boot is None else int(now - self.boot),
             )
         return None
 
@@ -1151,7 +1158,7 @@ class CamShell(Shell):
             ours = "w_ours=1\n" if agent is not None or world.ours else ""
             if agent is None or not agent.says_who:
                 return (0, f"w_now={now}\n{ours}")
-            heard = agent.pilot and world.now - agent.slots[agent.pilot]["heard"] < ca.TAKEOVER_S
+            heard = agent.boot is None and agent.pilot and world.now - agent.slots[agent.pilot]["heard"] < ca.TAKEOVER_S
             fly = int(agent.armed is None and agent.steered)
             note = f"w_armed={agent.arm_word()}\nw_at={now}\nw_fly={fly}\nw_pilot={agent.pilot if heard else ''}\n"
             return (0, f"w_now={now}\n{ours}{note}" + ("w_paused=1\n" if agent.home else ""))

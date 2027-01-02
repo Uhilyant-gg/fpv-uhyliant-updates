@@ -1295,6 +1295,10 @@ def step_agent(t, c):
     agent = camera_agent.CameraAgent(
         devices, connections, lambda h: shell(h, *login), fc, actions, telemetry, run_async=False, vault=station_vault
     )
+    # As startup_cameras wires them: what takes the camera away asks the agent who flies it. Without it this very
+    # station, named as the pilot in the camera's note, counts as somebody else.
+    c.reflash.flown_by_other, c.reflash.flown_unsure = agent.flown_by_other, agent.flown_unsure
+    c.reflash.note_flown = agent.note_flown
     devices.activeId = DEVICE_ID
     agent._ensure()
     t.check("станція запустила агента", agent._session and t.admin.state()["agentRunning"], agent.message)

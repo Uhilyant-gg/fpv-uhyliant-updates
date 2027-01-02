@@ -42,6 +42,7 @@ from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
 import camera_copies
 import camera_refind
+import camera_reflash
 import camera_sensor
 import update_timing
 
@@ -563,6 +564,8 @@ class CameraAdd(QObject):
                 sub = str(job.get("text") or "")
                 if key == "write" and sub and not sub.startswith("Записую прошивку"):
                     item["sub"] = sub  # the camera's real stage, in Ukrainian («Стираю місце під прошивку»)
+                elif sub == camera_reflash.TEXT["who-flies"]:
+                    item["sub"] = sub
             out.append(item)
         return out
 
@@ -663,9 +666,12 @@ class CameraAdd(QObject):
     def _in_the_air(self) -> bool:
         """No update now, and the window says why: this station's drone, or another station flies this camera."""
         flown = getattr(self._prepare, "flown_by_other", None)
+        unsure = getattr(self._prepare, "flown_unsure", lambda _device: False)
         if self._armed():
             self._fail("flash", ARMED, "close")
-        elif callable(flown) and flown(self._id):
+        elif (
+            callable(flown) and flown(self._id) and not unsure(self._id)
+        ):  # unsure: the flash itself waits for the word
             self._fail("flash", FLOWN, "close")
             self._prepare.ask_who_flies(self._id)  # landed meanwhile: the next press knows
         else:

@@ -859,6 +859,19 @@ def test_a_camera_another_station_flies_is_not_updated(when):
     assert reflash.started == ["c1"], "after the landing as ever"
 
 
+def test_a_camera_that_has_just_started_is_not_refused_and_the_wait_is_told():
+    """CI of PR 1089: nobody is named yet; the flash itself waits for the word, and this window says so."""
+    add, _devices, prepare, reflash, _now = make_update(armed=False)
+    prepare.flown_by_other = prepare.flown_unsure = lambda d: d == "c1"
+    add.update("c1")
+    add.confirm()
+    assert reflash.started == ["c1"] and add.phase == "flash"
+    asking = camera_add.camera_reflash.TEXT["who-flies"]
+    assert asking not in [x["sub"] for x in add.steps]
+    reflash.finish(state="working", step="send", text=asking)
+    assert asking in [x["sub"] for x in add.steps]
+
+
 @pytest.mark.parametrize("sensor, known", [("", False), ("auto", False), ("imx335", True), ("IMX335_mipi", True)])
 def test_an_unknown_sensor_is_said_before_the_flash(sensor, known):
     """No picture after it is possible, and with an empty word in the loader's settings even a camera that hangs."""

@@ -489,7 +489,7 @@ Item {
        enabled: !root.cameraRebooting && root.rebootHeld === ""
        danger: true
        text: "Перезапустити камеру"
-       hint: "Станція спитає ще раз і скаже, що зникне на цей час."
+       hint: root.guardKnown && cameraGuard.doubt && cameraGuard.reportFor === root.deviceId ? cameraGuard.doubt : "Станція спитає ще раз і скаже, що зникне на цей час."
        onClicked: rebootDialog.open()
       }
      }

@@ -792,6 +792,7 @@ def test_the_press_hears_that_the_drone_has_landed(bench):
 def wired(c, job):
     """What startup_cameras gives to the flash and to the restart."""
     job.flown_by_other = lambda _device: c.flown_by_other("cam")
+    job.flown_unsure = lambda _device: c.flown_unsure("cam")
     job.note_flown = lambda _device, shell: c.note_flown("cam", shell)
     if hasattr(job, "restart_held"):
         job.restart_held = c.restart_held
@@ -1025,3 +1026,159 @@ def test_an_own_session_is_no_proof_before_the_agent_has_answered(bench, tmp_pat
         assert refused(c, "before")
     bench.run(c, 5)
     assert c._reader and refused(c, "after")
+
+
+# --- the camera has just started: nobody is named, and that is no word yet (CI of PR 1089) ---------------------------
+WORKS = ("update", "stock", "restart", "confirmed")
+
+
+def just_started(bench, how):
+    """A camera that has been up for 20 s. → (camera, a station at home that knows nothing but the fresh start)"""
+    cam, a, c = reader_at_home(bench)
+    agent = cam.world.agent
+    if how == "the image's own agent is read":
+        c._who._cameras.clear()
+        agent.boot, agent.armed, agent.steered, agent.home = bench.now - 20, None, False, False
+        cam.boot = agent.boot
+        c._ask_status()
+        c._read_answers()
+        assert c._reader and c._heard_flown()
+    else:  # flown before it restarted, and its agent has not started yet
+        c._end_reader()
+        c._session = c._device = ""
+        c._foreign.clear()  # its agent is gone with the restart
+        cam.boot, cam.world.agent, cam.world.session_file = bench.now - 20, None, ""
+        c._who.heard("cam", True, at=bench.now - 60)
+        c._who.heard("cam", False, 20)
+    bench.done = {("cam", j) for j in JOBS}
+    return cam, a, agent, c
+
+
+def waited_work(bench, tmp_path, monkeypatch, cam, c, work, meanwhile=lambda waited: None):
+    """Each kind of work that takes a camera away, by its real path and with the real who-flies word. → (done, what the
+    screen said at the end, seconds waited, what it said meanwhile)"""
+    from test_camera_touch import reflash_of
+
+    began, lines = bench.now, []
+
+    def sleep(seconds):
+        if not ready:
+            return
+        if seconds != 5:  # a flash's own pauses
+            return
+        bench.now += seconds
+        cam.tick(bench.now)
+        QCoreApplication.processEvents()
+        lines.append(said())
+        meanwhile(bench.now - began)
+        if c._reader:
+            c._ask_status()
+            c._read_answers()
+
+    ready = [True]
+    if work in ("restart", "confirmed"):
+        shell, ran = CamShell(cam.world), []
+        run = shell.run
+        shell.run = lambda command: ran.append(command) or ((0, "") if "reboot" in command else run(command))
+        guard = camera_guard.CameraGuard(
+            c._devices, c._connections, lambda h: shell, lambda: None, run_async=False, on_ground=lambda: True
+        )
+        guard._sleep = sleep
+        said = lambda: guard.message  # noqa: E731
+        wired(c, guard)
+        if work == "confirmed":
+            guard._host = lambda: ("cam", "cam")
+            guard.rebootConfirmed()
+        else:
+            guard.rebootFor("cam")
+        return any("reboot" in x for x in ran), guard.message, bench.now - began, lines
+    folder = tmp_path / f"{work}{bench.now}"
+    folder.mkdir()
+    reflash, order = reflash_of(folder, monkeypatch)
+    plain = reflash._shell
+
+    def shell_of(*a):
+        session = plain(*a)
+        run, real = session.run, CamShell(cam.world).run
+        session.run = lambda command: (real if command in (who_flies.COMMAND, ca.READ_SESSION) else run)(command)
+        return session
+
+    reflash._shell, reflash._sleep, reflash._clock = shell_of, sleep, lambda: bench.now
+    said = lambda: reflash.stateFor("c1").get("text", "")  # noqa: E731
+    wired(c, reflash)
+    if work == "stock":
+        reflash._acq.fetch_stock_bytes = reflash._acq.fetch_own_bytes
+        reflash.restoreStock("c1")
+    else:
+        reflash.start("c1", keep=True, ground=True)
+    return "sysupgrade" in order, said(), bench.now - began, lines
+
+
+@pytest.mark.parametrize("how", ("flown before the restart", "the image's own agent is read"))
+@pytest.mark.parametrize("work", WORKS)
+def test_a_camera_that_has_just_started_is_waited_for_not_called_flown(bench, tmp_path, monkeypatch, how, work):
+    cam, _a, _agent, c = just_started(bench, how)
+    assert c.flown_by_other("cam"), "the home screen leaves it alone meanwhile, as ever"
+    done, said, seconds, lines = waited_work(bench, tmp_path, monkeypatch, cam, c, work)
+    assert done, said
+    assert 60 <= seconds <= 80, "until a pilot's station would have put its agent back"
+    assert lines and set(lines) <= {camera_reflash.TEXT["who-flies"], camera_guard.ASKING_NOTE}
+
+
+@pytest.mark.parametrize("how", ("flown before the restart", "the image's own agent is read"))
+@pytest.mark.parametrize("work", WORKS)
+@pytest.mark.parametrize("armed", (True, None, False))
+def test_a_pilot_who_appears_meanwhile_stops_it_at_once(bench, tmp_path, monkeypatch, how, work, armed):
+    cam, a, agent, c = just_started(bench, how)
+
+    def back(waited):
+        if waited == 30:
+            cam.world.agent, agent.boot, agent.armed = agent, None, armed
+            agent.slots[agent.pilot]["heard"] = bench.now
+
+    done, said, seconds, _ = waited_work(bench, tmp_path, monkeypatch, cam, c, work, back)
+    assert not done and seconds == 30
+    assert said in (camera_reflash.TEXT["flying"], camera_guard.FLOWN_NOTE)
+
+
+@pytest.mark.parametrize("work", WORKS)
+def test_still_not_known_at_the_end_is_refused_as_not_known(bench, tmp_path, monkeypatch, work):
+    """The group never says who flies, or the camera leaves the question without an answer."""
+    cam = bench.empty("cam")
+    c = bench.start(done={("cam", j) for j in JOBS})
+    c._who._cameras.clear()
+    c.group_unsure = lambda: True
+    done, said, seconds, _ = waited_work(bench, tmp_path, monkeypatch, cam, c, work)
+    assert not done and seconds == who_flies.CLEAR_S
+    assert said in (camera_reflash.TEXT["flying-unknown"], camera_guard.UNKNOWN_NOTE) and "Невідомо" in said
+
+
+@pytest.mark.parametrize("work", WORKS)
+def test_a_camera_that_was_restarted_and_answers_nothing_is_not_taken(bench, tmp_path, monkeypatch, work):
+    """... also when the time of the guess itself is over."""
+    cam, _a, _agent, c = just_started(bench, "flown before the restart")
+    monkeypatch.setattr(who_flies, "judge", lambda text, me: (None, None))
+    done, _said, seconds, _ = waited_work(bench, tmp_path, monkeypatch, cam, c, work)
+    assert not done and seconds == who_flies.CLEAR_S
+
+
+def test_while_a_restart_waits_for_the_word_this_stations_own_flight_is_noted(bench):
+    """Up to 150 s: another camera opened here meanwhile gets its «armed» note as ever, and no second restart begins."""
+    guard = camera_guard.CameraGuard(
+        bench_devices := type("D", (), {"activeId": "other"})(), None, None, lambda: True, run_async=False
+    )
+    jobs = []
+    guard._run, guard._host = jobs.append, lambda: ("h", bench_devices.activeId)
+    guard._reboot("cam", "cam", ground=True, confirmed=True)
+    guard._finish("asking", None)
+    assert guard.busy and guard.doubt == camera_guard.ASKING_NOTE and not guard.rebooting
+    guard._reboot("cam", "cam", ground=True, confirmed=True)
+    assert len(jobs) == 1
+    guard.tick()
+    assert len(jobs) == 2, "the note of the flight"
+    guard._finish("clear", (True, "cam"))
+    assert guard.rebooting and guard.doubt == ""
+    guard._finish("reboot", "unknown")
+    assert guard.doubt == camera_guard.UNKNOWN_NOTE and not guard.rebooting and guard._busy
+    guard._finish("note", ("note", "", True))
+    assert not guard.busy

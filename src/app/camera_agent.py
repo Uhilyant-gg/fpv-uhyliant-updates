@@ -2234,11 +2234,17 @@ class CameraAgent(QObject):
         soon, unsure = who_flies.may_say_soon(text), 0 if who_flies.unsure(text) else None
         return self._who.heard(device, flown, up, session or "", at, soon=soon, unsure=unsure)
 
-    def note_flown(self, device, shell) -> bool:
+    def note_flown(self, device, shell):
         """For work that takes the camera away (a flash, a restart), in its own login right before it: another station
-        flies it now. A silent pilot whose arm state is not known does so until his time is over, as everywhere."""
+        flies it now. A silent pilot whose arm state is not known does so until his time is over, as everywhere. None: not
+        known yet (flown_unsure), asked again by who_flies.settle."""
+        unsure = self.flown_unsure(device) or self._who.unclear(device)
         text, session = shell.run(who_flies.COMMAND)[1], self._session_of(shell)
-        return bool(self._heard_note(device, session, text, time.monotonic())) or self.flown_by_other(device)
+        if unsure and who_flies.judge(text, "")[1] is None:
+            return None  # the camera did not answer this
+        if self._heard_note(device, session, text, time.monotonic()):
+            return True
+        return None if self.flown_unsure(device) else self.flown_by_other(device)
 
     def _left_steering(self, device, session) -> bool:
         """This station steered this very camera when it stopped. The camera's session alone is no proof: it names who
@@ -4383,6 +4389,13 @@ class CameraAgent(QObject):
             return False
         return self._group_leaves(device_id) or self._who.flown(device_id)
 
+    def flown_unsure(self, device_id) -> bool:
+        """``flown_by_other`` only because nobody has said yet who flies: the camera has just started, or the group was not
+        heard after this station's start. What takes the camera away waits for a clear word then (who_flies.settle)."""
+        if self._is_mine(device_id) or self.listed_elsewhere(device_id):
+            return False
+        return self._who.guessed(device_id) or (not self._who.flown(device_id) and bool(self.group_unsure()))
+
     @Slot(str, result=str)
     def restartWhy(self, device_id):
         """Why this camera is not restarted from here ("" = it may be): said in place of the button. Asks nothing."""
@@ -4399,11 +4412,12 @@ class CameraAgent(QObject):
         if self._reader and device_id == self._device:
             said = self._heard_flown()
             if said is not None:
-                return said
+                return said and not self._who.guessed(device_id)
             if self._status.get("fcArmed") is True:
                 return True  # an older agent does not say who flies, but the motors run
         # An agent before 2.1.54 names no pilot: another station's on a camera not read here counts, landed or not.
-        return self._who.flown(device_id) or (not self._reader and device_id in self._foreign)
+        known = self._who.flown(device_id) and not self._who.guessed(device_id)
+        return known or (not self._reader and device_id in self._foreign)
 
     def _answers_as_own(self, device_id) -> bool:
         """Steered from here, or its agent answers to this station as its own (the one the camera's image starts names
@@ -4460,7 +4474,8 @@ class CameraAgent(QObject):
         """The last answer of the agent this station reads: flown by another one? None: it does not say. No home screen asks
         for the video's pause = a flight screen is open (paused without being asked = «Авто» on a weak link, in flight).
         Remembered: it holds when the link falls silent. The agent a camera's image starts says «not asked» for its first
-        2 minutes whatever the pilot's screen is: a camera just powered on counts as flown until then. A pilot who steered
+        2 minutes whatever the pilot's screen is: a camera just powered on counts as flown until then, as a guess. Its
+        pilot, if there is one, puts his own agent there meanwhile. A pilot who steered
         until he fell silent flies on, as in the camera's note, when nothing says whether the drone is armed."""
         asked = (self._status.get("videoPause") or {}).get("asked")
         if asked is None:
@@ -4470,7 +4485,13 @@ class CameraAgent(QObject):
         steered = (self._status.get("slots") or {}).get("steerMs") is not None and bool(self._status.get("control"))
         flown = who_flies.flies(armed, heard, asked is False, steered and not heard)
         unsure = silent if flown and armed is None and not heard else None
-        return self._who.heard(self._device, flown, at=self._status_at, unsure=unsure)
+        # As boot_unknown in uhagent.c: an agent with no controls in it that has had no pilot yet.
+        up, slots = self._status.get("uptimeS"), self._status.get("slots") or {}
+        idle = not (self._status.get("control") or self._status.get("switchable") or slots.get("changes"))
+        guess = bool(flown and armed is not True and idle and up is not None and up < who_flies.START_S)
+        return self._who.heard(
+            self._device, flown, up if guess else None, at=self._status_at, unsure=unsure, guess=guess
+        )
 
     def listed_elsewhere(self, device_id) -> bool:
         """The group says another station flies this camera, and its agent does not answer to this one as its own."""

@@ -137,6 +137,8 @@ TEXT = {
     "більше немає. Вхід: користувач root, пароль задаєте самі на сторінці камери при першому вході. Ліцензія лишається "
     "за цією камерою: Uhiles можна поставити знову безкоштовно («Пристрої» → «Додати»).",
     "flying": "На цій камері зараз летять: прошивати не можна.",
+    "who-flies": "Перевіряю, чи ніхто зараз не летить на цій камері (після її ввімкнення до 2 хв)…",
+    "flying-unknown": "Невідомо, чи ніхто зараз не летить на цій камері: прошивати поки не можна. Спробуйте ще раз за хвилину.",
     "write-one": camera_copies.TEXT["one-copy"],
     "ask-loader": camera_copies.TEXT["ask"],
     "leave-copies": camera_copies.TEXT["leave"],
@@ -299,7 +301,9 @@ class CameraReflash(QObject):
         self._touch = touch or CameraTouch(armed=armed, flown_by=flying)
         # camera_agent.flown_by_other: ... one outside the group too, whether its drone is known armed or not.
         self.flown_by_other = lambda device_id: False
-        # camera_agent.note_flown: ... as the camera's own note says in the login of the work.
+        # camera_agent.flown_unsure: ... only because the camera has just started: waited for, neither refused nor let go.
+        self.flown_unsure = lambda device_id: False
+        # camera_agent.note_flown: ... as the camera's own note says in the login of the work; None = not known yet.
         self.note_flown = lambda device_id, session: who_flies.says_flown(session, self._station())
         # The virtual camera's own test firmware (virtual_camera_link), official or ours: test_package(host, ours).
         self._test_package = test_package
@@ -342,19 +346,37 @@ class CameraReflash(QObject):
         return host or str(item.get("host", "")).strip()
 
     def _refuses(self, device_id) -> bool:
-        why = self._touch.why(device_id) or ("flying" if self.flown_by_other(device_id) else "")
+        why = self._touch.why(device_id) or ("flying" if self._known_flown(device_id) else "")
         if why:
             self._states[device_id] = {"state": "failed", "text": TEXT[why]}
             self.changed.emit()
         return bool(why)
 
+    def _known_flown(self, device_id) -> bool:
+        return self.flown_by_other(device_id) and not self.flown_unsure(device_id)
+
     def _flown_now(self, device_id, session) -> str:
         """Right before the step that matters, in its own login: camera_touch's answer, then whether the camera's agent
-        has a pilot now (who_flies), whatever is known about the arm state."""
-        why = self._touch.now(device_id, session)
-        if why or self.flown_by_other(device_id):
-            return why or "flying"
-        return "flying" if self.note_flown(device_id, session) else ""
+        has a pilot now (who_flies), whatever is known about the arm state. Not known yet is waited for, with the same
+        questions again each time."""
+        waited = []
+
+        def ask():
+            why = self._touch.now(device_id, session)
+            if why or self._known_flown(device_id):
+                return why or "flying"
+            flown = self.note_flown(device_id, session)
+            return None if flown is None else "flying" if flown else ""
+
+        def waiting():
+            if not waited:
+                waited.append(True)
+                self._live.emit(device_id, {"text": TEXT["who-flies"], "percent": -1, "detail": ""})
+
+        why = who_flies.settle(ask, waiting, self._sleep, self._clock)
+        if waited and why == "":
+            self._live.emit(device_id, {"text": TEXT["send"], "percent": -1, "detail": ""})
+        return "flying-unknown" if why is None else why
 
     def start(self, device_id, keep=False, no_backup=False, *, ground):
         """Flash this camera from scratch with Uhiles (our pinned image). keep: «Оновити» — Uhiles again with the

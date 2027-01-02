@@ -813,6 +813,7 @@ def status_bytes(
     fec=(0, 0, 0, 0, 0, 0),
     fc=(0, 0, 0, 0, 0),
     metrics_ok=None,
+    uptime=3600,
 ):
     pct, flags, flows, data, spares, copies = fec
     head = (
@@ -829,7 +830,7 @@ def status_bytes(
             control,
             temp,
             load,
-            3600,
+            uptime,
             (int(bool(metrics)) if metrics_ok is None else int(metrics_ok)) | flags,
             pct,
             flows,

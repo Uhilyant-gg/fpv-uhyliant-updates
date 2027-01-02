@@ -29,6 +29,9 @@ FLIGHT_S = 1200  # ... when it was flown this recently. A pilot silent this long
 RETRY_S = 3  # a login that failed is tried again within the wait
 LATER_S = 30  # ... and after it, when nobody waits for it any more
 TEXT_S = 10  # the session file read in the same login is as good as read now for this long
+START_S = 150  # ... the agent its image starts says «a flight screen is open» for the first 2 minutes whatever is true
+CLEAR_S = 150  # a flash or a restart waits this long for a clear word, asking again every LOOK_S
+LOOK_S = 5
 SETTLED_S = 60  # the agent of a camera up this long has written its note, if it writes one
 
 PAUSED = "/tmp/uhvideo.paused"  # the main video is paused: every station sits on its home screen (or a weak link)
@@ -101,6 +104,18 @@ def says_flown(shell, me: str) -> bool:
     return bool(judge(shell.run(COMMAND)[1], me)[0])
 
 
+def settle(ask, waiting, sleep, clock):
+    """For work that takes the camera away: ``ask``'s answer, asked again while it is None (not known yet: the camera has
+    only just started), at most CLEAR_S. None: still not known, and the work is refused. ``waiting``: says so meanwhile."""
+    end = clock() + CLEAR_S
+    answer = ask()
+    while answer is None and clock() < end:
+        waiting()
+        sleep(LOOK_S)
+        answer = ask()
+    return answer
+
+
 @dataclass
 class _Camera:
     flown: bool = False
@@ -114,6 +129,8 @@ class _Camera:
     pilot_at: float | None = None  # when its pilot was last heard (or the drone known to be armed)
     times: int = 0  # logins in a row that heard «flown»
     mute: int = 0  # answers in a row without a word, from our firmware
+    guess: bool = False  # «flown» only because the camera has just started: nobody is named, nothing is steered
+    young_until: float = 0.0  # ... and «nobody» is no word before this
     text: str = ""  # the camera's session file, read in the same login
     text_at: float = 0.0
 
@@ -157,6 +174,18 @@ class WhoFlies:
             c = self._cameras.get(device)
             return bool(c and c.flown and time.monotonic() < c.until)
 
+    def guessed(self, device) -> bool:
+        """«Flown» stands on nothing but the camera's fresh start: not known yet, soon it will be. Asks nothing."""
+        with self._lock:
+            c = self._cameras.get(device)
+            return bool(c and c.flown and c.guess and time.monotonic() < c.until)
+
+    def unclear(self, device) -> bool:
+        """The last thing heard was only such a guess, be its time over or not: no clear answer has come since."""
+        with self._lock:
+            c = self._cameras.get(device)
+            return bool(c and c.guess)
+
     def stale(self, device) -> bool:
         """«Flown» was last said longer ago than a camera without notes may be left; asks nothing."""
         with self._lock:
@@ -192,10 +221,11 @@ class WhoFlies:
             c = self._cameras.get(device)
             return bool(c and now >= c.until and c.since is not None and now - c.since < WAIT_S)
 
-    def heard(self, device, flown, up=None, text="", at=None, soon=False, unsure=None):
+    def heard(self, device, flown, up=None, text="", at=None, soon=False, unsure=None, guess=False):
         """The answer (``judge``); ``at``: when it was true, for one that came without a login; ``soon``: a camera that
         cannot say now may say so soon (``may_say_soon``); ``unsure``: flown only as far as is known, by a pilot silent for
-        this many seconds (0: not known how long). → flown, or not any more: FLIGHT_S after he was last heard."""
+        this many seconds (0: not known how long); ``guess``: flown only because the camera has just
+        started. → flown, or not any more: FLIGHT_S after he was last heard."""
         now = time.monotonic()
         with self._lock:
             c = self._cameras.setdefault(device, _Camera())
@@ -203,7 +233,9 @@ class WhoFlies:
             if asked:
                 c.asking = False
             at = now if at is None else at
-            if flown and unsure is None:
+            if guess:  # nobody was heard
+                c.young_until = at + BACK_S - (up or 0)
+            elif flown and unsure is None:
                 c.pilot_at = at
             elif flown:
                 c.pilot_at = at - unsure if unsure or c.pilot_at is None else c.pilot_at
@@ -220,7 +252,12 @@ class WhoFlies:
                 and now - c.flown_at < FLIGHT_S
             )
             if restarted:
-                c.flown, c.until, c.told_at = True, now + BACK_S - up, at
+                c.young_until = max(c.young_until, now + BACK_S - up)
+            c.guess = bool(guess or (not flown and up is not None and now < c.young_until))
+            if c.guess and not flown:
+                c.flown, c.until, c.told_at = True, c.young_until, at
+            elif guess:
+                c.flown, c.until, c.told_at = True, at + FLOWN_S[0], at
             elif flown:
                 again = c.flown and now - c.until < FLOWN_S[0]
                 c.times = (c.times if again else 0) + asked

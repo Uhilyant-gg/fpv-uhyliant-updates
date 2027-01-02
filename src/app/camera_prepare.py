@@ -222,6 +222,7 @@ class CameraPreparation(QObject):
         # flies it (or the group has not said yet) / the camera is being asked, for some seconds.
         self.leave_alone = lambda device_id: False
         self.flown_by_other = lambda device_id: self.leave_alone(device_id)
+        self.flown_unsure = lambda device_id: False  # ... only a guess yet (camera_add: the flash waits for the word)
         self.being_asked = lambda device_id: False
         # camera_agent.flown_word ("fresh" / "old" / "") and ask_who_flies: what a camera itself says about a flight of
         # another station, and the question a person's «▶» asks again when that word is old (askFirst).
