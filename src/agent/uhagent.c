@@ -976,7 +976,7 @@ static long uptime_whole(void) {
 }
 
 /* ---- Is the drone armed? (direct tunnels, PR 3) -----------------------------------------------------------------
- * Read out of the flight controller's data the agent carries anyway, never asked for by the agent itself:
+ * Read out of the flight controller's data the agent carries anyway, never asked for just for this:
  *   MSP      the answers to MSP_STATUS (101) and MSP_STATUS_EX (150): flightModeFlags bit 0, the ARM box, which
  *            Betaflight and INAV always put first (the station's own rule, msp_runtime.py);
  *   MAVLink  the HEARTBEAT of the vehicle (the first sender whose autopilot is not «invalid», as the station's
@@ -1023,6 +1023,14 @@ static int armed_msp(const uint8_t *p, int n, int64_t now) {
     return total;
 }
 
+/* The messages the station's data come from, and how often an ArduPilot that sends none of them is asked for each
+ * (mav_streams_tick): about 1 KB/s together, 0,4 KB/s on a slow line (each once a second). */
+static struct { uint16_t id, every_ms; int64_t seen_ms, asked_ms; int asked; } mav_streams[] = {
+    {1, 500}, {33, 250}, {30, 100}, {24, 500}, {74, 250}, {65, 250}, {147, 1000},
+};  /* SYS_STATUS, GLOBAL_POSITION_INT, ATTITUDE, GPS_RAW_INT, VFR_HUD, RC_CHANNELS, BATTERY_STATUS */
+#define MAV_STREAMS_N ((int)(sizeof mav_streams / sizeof mav_streams[0]))
+static int mav_ardupilot = 0;  /* the vehicle's heartbeat names ArduPilot */
+
 static int armed_mav(const uint8_t *p, int n, int64_t now) {
     int v2 = p[0] == 0xFD, head = v2 ? 10 : 6;
     if (n < head) return 0;
@@ -1044,7 +1052,11 @@ static int armed_mav(const uint8_t *p, int n, int64_t now) {
             armed_last = beat[6] & 0x80 ? 1 : 0;
             armed_ms = now;
             armed_word = 1;
+            mav_ardupilot = beat[5] == 3;
         }
+    } else if (p[v2 ? 5 : 3] == arm_sys) {
+        for (int i = 0; i < MAV_STREAMS_N; i++)
+            if (mav_streams[i].id == id) { mav_streams[i].seen_ms = now; mav_streams[i].asked = 0; }
     }
     return total;
 }
@@ -2071,6 +2083,46 @@ static void rc_line_took(int bytes) {
     int64_t now = now_us();
     if (rc_line_us < now) rc_line_us = now;
     rc_line_us += (int64_t)bytes * 10 * 1000000 / rc_baud;
+}
+
+/* An ArduPilot whose telemetry rates are 0 (SRn_*) sends nothing but heartbeats: no battery, height or GPS. Each message
+ * of mav_streams that did not come for MAV_MISS_MS while its heartbeats do is asked for with COMMAND_LONG (76)
+ * MAV_CMD_SET_MESSAGE_INTERVAL (511): for this port only and until the controller is switched off; no parameter is
+ * written (REQUEST_DATA_STREAM may save the rates). What comes already, at its own rate or the one a pilot's ground
+ * station set, is never touched. One question (44 bytes) a second and never while the line still carries a frame: the
+ * channels may share it. MAV_ASKS times without an answer (an old version): no more, until the port is read anew. */
+#define MAV_MISS_MS 5000
+#define MAV_ASK_EVERY_MS 1000
+#define MAV_ASK_AGAIN_MS 10000
+#define MAV_ASKS 3
+
+static void mav_streams_tick(int64_t now) {
+    static int64_t since = -1, asked_ms = 0;
+    if (!mavlink || !fc_watch(now) || !mav_ardupilot || armed_now(now) < 0) { since = -1; return; }
+    if (since < 0) {
+        since = now;
+        for (int i = 0; i < MAV_STREAMS_N; i++) mav_streams[i].asked = 0;
+    }
+    if (now - asked_ms < MAV_ASK_EVERY_MS || (!strcmp(rc_path, port) && now_us() < rc_line_us)) return;
+    for (int i = 0; i < MAV_STREAMS_N; i++) {
+        int64_t from = mav_streams[i].seen_ms > since ? mav_streams[i].seen_ms : since;
+        if (now - from < MAV_MISS_MS || mav_streams[i].asked >= MAV_ASKS ||
+            (mav_streams[i].asked && now - mav_streams[i].asked_ms < MAV_ASK_AGAIN_MS)) continue;
+        int every = baud < 57600 ? 1000 : mav_streams[i].every_ms;
+        float what[2] = {(float)mav_streams[i].id, (float)every * 1000.0f};
+        uint8_t f[12 + 32] = {0xFD, 32, 0, 0, mav_seq++, 255, 190, 76, 0, 0};  /* from a ground station */
+        memcpy(f + 10, what, sizeof what);
+        f[10 + 28] = 511 & 0xff; f[10 + 29] = 511 >> 8;
+        f[10 + 30] = (uint8_t)arm_sys; f[10 + 31] = (uint8_t)arm_comp;
+        uint16_t crc = 0xFFFF;
+        for (int k = 1; k < 10 + 32; k++) crc_acc(f[k], &crc);
+        crc_acc(152, &crc);  /* CRC_EXTRA of COMMAND_LONG */
+        f[42] = crc & 0xff; f[43] = crc >> 8;
+        asked_ms = mav_streams[i].asked_ms = now;
+        mav_streams[i].asked++;
+        if (write(fc_fd, f, sizeof f) == (ssize_t)sizeof f && !strcmp(rc_path, port)) rc_line_took((int)sizeof f);
+        return;
+    }
 }
 
 /* The station's MSP questions: each id checked against the read-only list; the frame is built here, no payload. On a
@@ -5266,6 +5318,7 @@ int main(int argc, char **argv) {
             fc_flush(sock);
         }
         if (fc_fd >= 0 && !fc_reading(now)) fc_keep(sock, now);
+        mav_streams_tick(now);
         if (now < next) continue;
         /* 50 times a second only while the channels may go out or the spares' groups need closing; else 20. */
         int tick = control || fec_pct > 0 ? TICK_MS : IDLE_TICK_MS;

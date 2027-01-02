@@ -1794,6 +1794,93 @@ def test_on_a_mavlink_port_the_agent_writes_only_parameter_reads(tmp_path, agent
         os.close(slave)
 
 
+STREAMS = {1, 24, 30, 33, 65, 74, 147}  # the messages the station's data come from
+
+
+def mav_stream_asks(tmp_path, agent_binary, beat, others=(), seconds=6.0, speed=115200, system=7, want=True):
+    """A MAVLink controller (a pty) sends its heartbeat and `others` twice a second: what the agent wrote to it, parsed.
+    others: (from second, to second, message)."""
+    import termios
+
+    from pymavlink.dialects.v20 import ardupilotmega as mavlink
+
+    master, slave, path = open_pty(getattr(termios, f"B{speed}"))
+    port = free_port()
+    link = {"port": path, "baud": speed, "protocol": "MAVLink"}
+    conf = ca.config_text(link, KEY, "stop", [], control=False).replace(f"udp={ca.UDP_PORT}", f"udp={port}")
+    (tmp_path / "conf").write_text(conf)
+    proc = subprocess.Popen([str(agent_binary), str(tmp_path / "conf")])
+    wait_listening(port, proc)
+    time.sleep(0.2)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.settimeout(1)
+    fc, parser = mavlink.MAVLink(None, srcSystem=system, srcComponent=1), mavlink.MAVLink(None)
+    got, began, seq = [], time.monotonic(), 0
+    try:
+        while (at := time.monotonic() - began) < seconds:
+            seq += 1
+            fc_status(sock, ("127.0.0.1", port), seq, want)
+            out = beat.pack(fc) + b"".join(m.pack(fc) for start, end, m in others if start <= at < end)
+            os.write(master, out)
+            got += [(at, m) for m in parser.parse_buffer(read_all(master, 0.45)) or []]
+        return got
+    finally:
+        proc.kill()
+        os.close(master)
+        os.close(slave)
+
+
+def mav_beat(autopilot=3, armed=False):
+    from pymavlink.dialects.v20 import ardupilotmega as mavlink
+
+    return mavlink.MAVLink_heartbeat_message(2, autopilot, 0x80 if armed else 0, 0, 4, 3)
+
+
+def stream_ids(got):
+    assert all(m.get_type() == "COMMAND_LONG" and m.command == 511 for _at, m in got), got
+    return [int(m.param1) for _at, m in got]
+
+
+@pytest.mark.parametrize("speed", [115200, 19200])
+def test_an_ardupilot_that_sends_only_heartbeats_is_asked_for_its_data(tmp_path, agent_binary, speed):
+    """Its telemetry rates are 0 (SRn_*): the agent asks for each message the station needs, one a second, by
+    MAV_CMD_SET_MESSAGE_INTERVAL: kept in the controller's memory until it is switched off, no parameter is written."""
+    got = mav_stream_asks(tmp_path, agent_binary, mav_beat(), seconds=14.0, speed=speed)
+    ids = stream_ids(got)
+    assert sorted(ids) == sorted(STREAMS), "each once in this time"
+    assert got[0][0] > 4.0, "first it is waited for"
+    assert all(b - a > 0.4 for (a, _m), (b, _n) in zip(got, got[1:])), "never a burst on the line"
+    for _at, m in got:
+        assert (m.target_system, m.target_component) == (7, 1) and m.param2 >= 100000
+        assert speed > 38400 or m.param2 >= 1000000, "a slow line: once a second"
+        assert not any((m.param3, m.param4, m.param5, m.param6, m.param7, m.confirmation))
+
+
+def test_only_the_messages_an_ardupilot_does_not_send_are_asked_for(tmp_path, agent_binary):
+    """What comes already (its own rates, or those a pilot's ground station set) keeps its rate; what stopped in the middle
+    (the controller restarted) is asked for."""
+    from pymavlink.dialects.v20 import ardupilotmega as mavlink
+
+    attitude = mavlink.MAVLink_attitude_message(1, 0.1, 0.1, 0.1, 0, 0, 0)
+    hud = mavlink.MAVLink_vfr_hud_message(1.0, 1.0, 90, 10, 5.0, 0.0)
+    got = mav_stream_asks(
+        tmp_path, agent_binary, mav_beat(), [(0, 99, attitude), (0, 4, hud)], seconds=14.0
+    )
+    assert 30 not in stream_ids(got)
+    assert min(at for at, m in got if m.param1 == 74) > 8.0
+    assert set(stream_ids(got)) == STREAMS - {30}
+
+
+def test_an_answer_that_never_comes_is_asked_for_three_times_only(tmp_path, agent_binary):
+    got = stream_ids(mav_stream_asks(tmp_path, agent_binary, mav_beat(), seconds=36.0))
+    assert {i: got.count(i) for i in STREAMS} == dict.fromkeys(STREAMS, 3)
+
+
+@pytest.mark.parametrize("autopilot,want", [(12, True), (8, True), (3, False)], ids=["PX4", "no autopilot", "not read"])
+def test_another_controller_or_one_nobody_reads_is_not_asked(tmp_path, agent_binary, autopilot, want):
+    assert mav_stream_asks(tmp_path, agent_binary, mav_beat(autopilot), seconds=9.0, want=want) == []
+
+
 def test_the_agent_reads_the_flight_controller_and_asks_only_msp_reads(tmp_path, agent_binary):
     import termios
 
