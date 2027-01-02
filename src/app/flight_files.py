@@ -8,6 +8,10 @@ Now the screen's thread only hands the lines over: that never waits and never ra
 spare one have a thread each, so a disk that does not even answer holds neither the screen nor the spare folder. After
 SPARE_AFTER failed tries in a row, or STALL_S without an answer, the whole flight goes on in the spare folder from its
 first second. At the end its own folder is written anew from memory: a disk that came back holds all of it.
+
+Windows keeps what was written in memory for a while and a power cut takes it, so the same threads force the lines to the
+disk every SYNC_S seconds and the whole flight after its end (fault O23). That may be slow on a busy disk, and a disk that
+is only slow keeps its flight: it has SYNC_STALL_S.
 """
 
 from __future__ import annotations
@@ -28,14 +32,17 @@ RETRY_S = 1.0
 SPARE_AFTER = 3  # tries in a row: a disk that only woke up slowly keeps its flight
 STALL_S = 3.0  # one write that takes this long: the disk does not answer
 END_STALL_S = 1.0  # the same at the end of a flight, where the screen waits for it
+SYNC_S = 5.0  # a power cut takes no more of the flight than this
+SYNC_STALL_S = 10.0  # forcing the lines to the disk takes this long: it does not answer
 CLOSE_S = 4.0  # the most the end of a flight waits for the disks
 
 
 class _Place:
     """One folder with the flight's files and the thread that writes them. Anything that goes wrong is a failed try."""
 
-    def __init__(self, folder, header: dict, lines: dict, retry_s: float, failed=lambda: None):
+    def __init__(self, folder, header: dict, lines: dict, retry_s: float, failed=lambda: None, others=()):
         self.folder = Path(folder)
+        self._places = [self.folder, *others] if others else []  # the first that takes the flight is ``folder``
         self.new = False  # the folder must not be there yet: another station may begin in the same second
         self._header, self._lines, self._retry_s, self._failed = header, lines, retry_s, failed
         self._ready = False
@@ -43,6 +50,8 @@ class _Place:
         self._written = dict.fromkeys(NAMES, 0)  # lines in the file
         self._size = dict.fromkeys(NAMES)  # bytes of the file up to its last good line; None = not opened yet
         self._since: float | None = None  # when the write that runs now began
+        self._syncing = False  # ... and it forces the lines to the disk
+        self._synced, self._synced_at = dict(self._written), time.monotonic()  # lines surely on the disk
         self._final = None  # files(folder) -> {name: text} of the end of the flight
         self._anew = False
         self.made: tuple = ()  # the names of the end that were written
@@ -54,6 +63,7 @@ class _Place:
         self._thread = None
         self._turn = threading.Lock()  # without a thread of its own two others may write here
         self._wake, self._hurry, self.ended = threading.Event(), threading.Event(), threading.Event()
+        self.gone = threading.Event()  # nothing of this folder is open any more
 
     # --- for the screen's thread ---
     def start(self):
@@ -78,6 +88,7 @@ class _Place:
         if self._thread is None:
             self.attempt()
             self.ended.set()
+            self.gone.set()
         else:
             self._hurry.set()
             self._wake.set()
@@ -86,11 +97,14 @@ class _Place:
         self.dropped = True
         if self._thread is None:
             self.ended.set()
+            self.gone.set()
         self._hurry.set()
         self._wake.set()
 
     def silent(self, seconds: float) -> bool:
         since = self._since
+        if self._syncing and self._final is None:
+            seconds = max(seconds, SYNC_STALL_S)
         return since is not None and time.monotonic() - since > seconds
 
     # --- the thread ---
@@ -101,9 +115,13 @@ class _Place:
             final = self._final is not None
             if not self.dropped and (final or not self.paused):
                 self.attempt()
+                if not final and not self.error and time.monotonic() - self._synced_at >= SYNC_S:
+                    self._sync()
             if self.dropped or final:
                 self._close()
                 self.ended.set()
+                self._sync_all()  # nobody waits for it
+                self.gone.set()
                 return
             if self.error:
                 self._hurry.wait(self._retry_s)  # new lines do not hurry a disk that refuses
@@ -130,13 +148,49 @@ class _Place:
         if self.error and self._final is None:
             self._failed()
 
+    def _sync(self):
+        """The lines go from Windows' memory to the disk. A disk that cannot do it (some network ones) loses nothing
+        else by it: whether it takes the lines at all, the writes say."""
+        self._since, self._syncing = time.monotonic(), True
+        try:
+            for name, file in self._files.items():
+                count = self._written[name]
+                if count != self._synced[name]:
+                    os.fsync(file.fileno())
+                    self._synced[name] = count
+        except OSError:
+            pass
+        finally:
+            self._since, self._syncing = None, False
+            self._synced_at = time.monotonic()
+
+    def _sync_all(self):
+        for name in (HEADER, *NAMES, *self.made) if self.saved else ():
+            if self.dropped:
+                return
+            try:
+                with open(self.folder / name, "r+b") as file:
+                    os.fsync(file.fileno())
+            except OSError:
+                pass  # deleted already, or read by another program
+
     def _write(self):
         if not self._ready:
-            self._make()
-            write_json_atomic(self.folder / HEADER, self._header, ensure_ascii=False, indent=1)
+            self._begin()
             self._ready = True
         for name in NAMES:
             self._append(name, self._lines[name])
+
+    def _begin(self):
+        for place in self._places or [self.folder]:
+            self.folder = place
+            try:
+                self._make()
+                write_json_atomic(self.folder / HEADER, self._header, ensure_ascii=False, indent=1)
+                return
+            except OSError:
+                if not self._places or place is self._places[-1]:
+                    raise
 
     def _make(self):
         """One try, so a disk that is gone is waited for once (the flight begins on the screen's thread)."""
@@ -199,6 +253,11 @@ class _Place:
                 pass
 
 
+def spare_list(spare) -> list[Path]:
+    """``spare``: no folder, one, or several, the first to be tried first."""
+    return [Path(one) for one in (spare if isinstance(spare, (list, tuple)) else [spare]) if one]
+
+
 class FlightFiles:
     """``add()`` from the screen's thread; everything that touches the disk is in _Place."""
 
@@ -206,13 +265,14 @@ class FlightFiles:
         self._lines: dict = {name: [] for name in NAMES}  # the whole flight: a folder can always get it from the start
         self._lock = threading.Lock()
         self._home = _Place(folder, dict(header), self._lines, retry_s, self._look)
-        self._spare = _Place(spare, dict(header), self._lines, retry_s) if spare else None
+        spares = spare_list(spare)
         self._place = self._home
         self._home.new = new
         self._home.attempt()  # the folder is there before the flight recorder opens its own file in it
         self._home.new = False  # its name is known to the others now
-        if self._spare is not None and self._home.folder != Path(folder):
-            self._spare.folder = self._spare.folder.with_name(self._home.folder.name)
+        if self._home.folder != Path(folder):
+            spares = [place.with_name(self._home.folder.name) for place in spares]
+        self._spare = _Place(spares[0], dict(header), self._lines, retry_s, others=spares[1:]) if spares else None
         self._home.start()
 
     @property
@@ -305,13 +365,13 @@ class FlightFiles:
     @staticmethod
     def _when_ended(places, work):
         """At once when their threads are done, else by a thread of its own as soon as the disk lets them go."""
-        if all(place.ended.wait(0.2) for place in places):
+        if all(place.gone.wait(0.2) for place in places):
             work()
             return
 
         def later():
             for place in places:
-                place.ended.wait()
+                place.gone.wait()
             work()
 
         try:

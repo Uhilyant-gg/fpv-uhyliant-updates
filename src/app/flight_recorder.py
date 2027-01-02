@@ -41,6 +41,8 @@ import time
 import zlib
 from pathlib import Path
 
+import flight_files
+
 FORMAT = "uh-flight-recorder"
 VERSION = 1
 FILE = "recorder.jsonl.gz"
@@ -209,7 +211,8 @@ class Recorder:
         # Where the recording goes on when its own folder cannot be written any more (the disk filled up or was
         # unplugged): before, one failed write ended the writer and the pilot learnt after the flight that there was
         # no record (audit 2.1.48, S17). ``moved`` names that folder once it is used ('' = never needed).
-        self._spare = Path(spare) if spare else None
+        self._spares = flight_files.spare_list(spare)
+        self._spare = self._spares[0] if self._spares else None
         self.moved = ""
         self._full_next = False
         self._clock = clock
@@ -260,11 +263,18 @@ class Recorder:
                 pass
 
     def _open_spare(self, error):
-        """Open the file in the spare folder (raises OSError when that cannot be written either)."""
-        self._spare.mkdir(parents=True, exist_ok=True)
+        """Open the file in the first spare folder that takes it (raises OSError when none does)."""
         self.error = f"{type(error).__name__}: {error}"
+        for spare in self._spares:
+            self._spare = spare
+            try:
+                spare.mkdir(parents=True, exist_ok=True)
+                self._file = _open_packed(spare / FILE)
+                break
+            except OSError:
+                if spare is self._spares[-1]:
+                    raise
         self.path = self._spare / FILE
-        self._file = _open_packed(self.path)
         self.moved = str(self._spare)
 
     def _move(self, error) -> bool:

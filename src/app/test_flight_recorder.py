@@ -350,6 +350,13 @@ def test_a_folder_that_cannot_be_written_at_the_start_uses_the_spare_one(tmp_pat
     assert [r["fps"] for r in fr.load(tmp_path / "spare" / fr.FILE)[1]] == [30]
 
 
+def test_the_next_spare_folder_is_taken_when_the_first_cannot_be(tmp_path):
+    (tmp_path / "logs").write_text("a file where the folder should be")
+    rec = fr.Recorder(tmp_path / "logs" / "f", spare=[tmp_path / "logs" / "g", tmp_path / "other"])
+    rec.sample({"fps": 30})
+    assert rec.close()["movedTo"] == str(tmp_path / "other")
+
+
 def test_without_a_spare_folder_the_error_is_reported_not_swallowed(tmp_path):
     rec = fr.Recorder(tmp_path, flush_s=0.02)
     rec._file = _FullDisk()
