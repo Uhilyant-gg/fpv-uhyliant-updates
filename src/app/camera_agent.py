@@ -312,6 +312,7 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     session_record,
     agent_guard,
     guard_said,
+    own_agent_only,
     unpark_command,
     GUARD_REFUSED,
     STATION_NOTE,
@@ -736,6 +737,7 @@ class CameraAgent(QObject):
         self._ensure_timer = QTimer(self)
         self._ensure_timer.setInterval(ENSURE_MS)
         self._ensure_timer.timeout.connect(self._ensure)
+        self._closing_over = False  # the quit waits no longer: closing_over
         self._closed = (
             False  # close() was called: whatever still comes in while the station closes starts nothing again
         )
@@ -2397,6 +2399,12 @@ class CameraAgent(QObject):
         known = "*" if pilot and self._pilot().get("id") == self._me() != "0" else ""
         return agent_guard(self._me(), _plain(self._station_name) or "станція", control, left, known)
 
+    def _own_agent(self, command) -> str:
+        """STOP or PARK for this station's own agent only, looked at on the camera right before it."""
+        me = self._me()
+        own = own_agent_only(me, _plain(self._station_name) or "станція")
+        return own + (_drop_own_files(me) + "; " if command == STOP else "") + command
+
     def _install(self, link, control, kill, left=""):
         """Puts the agent (if it differs) and a fresh config on the camera and starts it. kill=False: an agent
         already running there is left alone (it may be flying the drone) and nothing is changed. Another station's agent
@@ -2812,16 +2820,18 @@ class CameraAgent(QObject):
         fresh = self._status_at >= self._started_at and now - self._status_at <= FC_FRESH_S
         return self._no_port() and said is False and fresh and now - self._started_at >= PORT_RETRY_S
 
-    def _run_on_camera(self, lines, kind):
+    def _stop_on_camera(self, kind):
+        """Another camera is opened: the agent this station leaves on the old one stops."""
         host = self._control_host(self._device) or self._host
+        command, late = self._own_agent(STOP), self._late_at()
         self._busy = True
         self.changed.emit()
 
         def work():
             try:
                 with self._shell_for(host) as shell:
-                    for line in lines:
-                        shell.run(line)
+                    if not late():
+                        shell.run(command)
                 ok = True
             except Exception:
                 ok = False
@@ -3353,7 +3363,7 @@ class CameraAgent(QObject):
             elif not self._enabled or not self._armed():
                 kind = "stop" if self._enabled else "drop"
                 self._stop_sending()
-                self._run_on_camera([STOP], kind)
+                self._stop_on_camera(kind)
                 return
         elif self._session and not self._busy and self._enabled and not self._hold_frames and not self._flown():
             # The home screen with the controls on and an agent that cannot switch them off (_leave_control): known on
@@ -5629,13 +5639,15 @@ class CameraAgent(QObject):
         if self._enabled:
             self._control_off_live()  # the controls' bit off by this status request; the agent stays
         self._store_session(parked=True)
+        command, late = self._own_agent(PARK), self._late_at()
         self._stop_sending()
         camera_journal.note(host, "агент: станція закрилась на землі — агент лишився без керування", "так")
 
         def park():
             try:
                 with self._shell_for(host) as shell:
-                    shell.run(PARK)
+                    if not late():
+                        shell.run(command)
             except Exception:  # noqa: BLE001 - the camera may be gone already: its session says control as it was
                 pass
 
@@ -5646,6 +5658,17 @@ class CameraAgent(QObject):
         self._closing.start()
         self._closing.join(CLOSE_STOP_S if wait_s is None else wait_s)
         return True
+
+    def _late_at(self):
+        """Tells the thread that stops or parks the agent that its login came too late: another station may have the drone
+        by now (PARKED_S), or this one has started again (closing_over)."""
+        limit = time.monotonic() + PARKED_S
+        return lambda: self._closing_over or time.monotonic() >= limit
+
+    def closing_over(self):
+        """The quit waits no longer: a login that is still on its way does nothing on the camera any more. The process
+        may live on while the station starts again."""
+        self._closing_over = True
 
     def _parked(self, device) -> bool:
         record = self._stored_session()
@@ -5760,6 +5783,7 @@ class CameraAgent(QObject):
             return self._closing
         if flying and running and not self._hold_frames:
             self._off_at_close()
+        command, late = self._own_agent(STOP), self._late_at()
         self._stop_sending()
         # Maybe in the air (armed or not known, owner 2026-12-10): nothing is done on the camera — the agent goes to its
         # failsafe as on any link loss and waits; its key stays in Credential Manager for the station's next start.
@@ -5775,7 +5799,8 @@ class CameraAgent(QObject):
         def stop_agent():
             try:
                 with self._shell_for(host) as shell:
-                    shell.run(STOP)
+                    if not late():
+                        shell.run(command)
             except Exception:  # noqa: BLE001 - the camera may be gone already
                 pass
 

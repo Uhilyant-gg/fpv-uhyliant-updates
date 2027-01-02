@@ -83,7 +83,10 @@ def test_a_pilot_that_becomes_a_reader_is_calm_at_once_even_in_a_loss():
     monitor.setActive(True)
     run(5, frames=True)
     run(20)
-    assert monitor.lost
+    until = time.monotonic() + 5  # the photo of the loss is taken by a thread of its own
+    while not asked["photo"] and time.monotonic() < until:
+        time.sleep(0.01)
+    assert monitor.lost and asked["photo"] == 1
     before = dict(asked)
     mine["is"] = False
     monitor.pilotChanged()

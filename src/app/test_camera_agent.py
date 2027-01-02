@@ -9,6 +9,7 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -636,6 +637,57 @@ def make(tmp_path, armed=False, via="script", protocol="MSP", binary=True, auto=
     return agent, shell, sock, telemetry, actions
 
 
+def _ran(shell):
+    """What ran on the camera, without the check of whose agent it is before STOP and PARK."""
+    return [next((c for c in (ca.STOP, ca.PARK) if command.endswith(c)), command) for command in shell.ran]
+
+
+@pytest.mark.parametrize("parks", (True, False))
+@pytest.mark.parametrize("late", ("", "given up", "another station may have it"))
+def test_a_login_that_comes_after_the_quit_does_nothing_on_the_camera(tmp_path, monkeypatch, parks, late):
+    """The closed station's process may live on while the new one loads: its slow login must not stop or park an agent
+    that flies by now."""
+    agent, shell, sock, telemetry, actions = make(tmp_path, vault=Vault() if parks else None)
+    agent._ensure()
+    shell.ran.clear()
+    goes, real = threading.Event(), agent._shell_for
+
+    def slow(host):
+        goes.wait(10)
+        return real(host)
+
+    agent._run_async, agent._shell_for = True, slow
+    worker = agent.close(0)
+    assert worker.is_alive() and not shell.ran
+    if late == "given up":
+        agent.closing_over()
+    elif late:
+        now = time.monotonic() + ca.PARKED_S
+        monkeypatch.setattr(ca.time, "monotonic", lambda: now)
+    goes.set()
+    worker.join(10)
+    assert not worker.is_alive()
+    assert _ran(shell) == ([] if late else [ca.PARK if parks else ca.STOP])
+
+
+@pytest.mark.parametrize("late", ("", "the station quit", "another station may have it"))
+def test_a_login_too_late_after_another_camera_was_opened_does_nothing(tmp_path, monkeypatch, late):
+    agent, shell, *_ = make(tmp_path)
+    agent._ensure()
+    shell.ran.clear()
+    waiting = []
+    agent._run = lambda work, *_: waiting.append(work)
+    agent._stop_on_camera("drop")
+    if late == "the station quit":
+        agent.closing_over()
+    elif late:
+        now = time.monotonic() + ca.PARKED_S
+        monkeypatch.setattr(ca.time, "monotonic", lambda: now)
+    for work in waiting:
+        work()
+    assert len(waiting) == 1 and _ran(shell) == ([] if late else [ca.STOP])
+
+
 def test_station_refuses_unsafe_or_impossible(tmp_path):
     agent, shell, *_ = make(tmp_path, armed=True)
     agent.setEnabled(True)
@@ -813,7 +865,7 @@ def test_close_stops_the_agent_on_the_ground_and_forgets_it_in_the_air(tmp_path)
     agent.setEnabled(True)
     shell.ran.clear()
     agent.close()
-    assert shell.ran == [ca.STOP] and not agent.enabled
+    assert _ran(shell) == [ca.STOP] and not agent.enabled
     agent, shell, sock, telemetry, actions = make(tmp_path)
     agent.setEnabled(True)
     telemetry.telemetry = {"armed": True}
@@ -971,7 +1023,7 @@ def test_disconnecting_the_camera_switches_control_off_on_the_ground_only(tmp_pa
     telemetry.telemetry = {"armed": False}
     shell.ran.clear()
     agent._ask_status()
-    assert not agent.enabled and shell.ran == [ca.STOP] and actions.feeding is False
+    assert not agent.enabled and _ran(shell) == [ca.STOP] and actions.feeding is False
 
 
 def test_the_status_agent_stays_on_the_camera_at_vyity_and_is_not_started_again_for_the_next_flight(tmp_path):
@@ -1008,7 +1060,7 @@ def test_the_status_agent_stays_on_the_camera_at_vyity_and_is_not_started_again_
     agent._off_done()
     agent._devices.activeId = "other"
     agent._ask_status()
-    assert shell.ran == [ca.STOP] and not agent._session
+    assert _ran(shell) == [ca.STOP] and not agent._session
 
 
 def test_the_camera_settings_window_shows_numbers_on_the_home_screen(tmp_path):
@@ -1173,7 +1225,7 @@ def test_the_agent_runs_on_every_connected_camera_with_status_only(tmp_path):
     assert actions.feeding is False
     shell.ran.clear()
     agent.close()
-    assert shell.ran == [ca.STOP], "the station quits: the status agent stops"
+    assert _ran(shell) == [ca.STOP], "the station quits: the status agent stops"
 
 
 def test_an_agent_left_running_is_not_touched_while_the_drone_may_fly(tmp_path):
@@ -1792,7 +1844,7 @@ def test_on_a_mavlink_port_the_agent_writes_only_parameter_reads(tmp_path, agent
         st = fc_status(sock, addr, 1, True)
         assert st["fc"]["reading"]
         sock.sendto(fc_ask_raw(2, [0x101, 110, 0x100 + 999, 0x125, 0x126, 0x127]), addr)  # at most 8 in one request
-        sock.sendto(fc_ask_raw(3, [0x128, 0x129, 0x12A, 0x12B, 0x12C]), addr)
+        sock.sendto(fc_ask_raw(3, [0x128, 0x129, 0x12A, 0x12B, 0x12C, 0x12D, 0x12E, 0x12F]), addr)
         raw = read_all(master)
         parser = mavlink.MAVLink(None)
         got = [m for m in parser.parse_buffer(raw) or []]
@@ -1805,9 +1857,58 @@ def test_on_a_mavlink_port_the_agent_writes_only_parameter_reads(tmp_path, agent
             ("PARAM_REQUEST_READ", "FS_ACTION", -1),
             ("PARAM_REQUEST_READ", "Q_ENABLE", -1),
             ("PARAM_REQUEST_READ", "MODE_CH", -1),
-        ], raw  # 0x12C is past the last name: refused
+            ("PARAM_REQUEST_READ", "TUNE", -1),
+            ("PARAM_REQUEST_READ", "TUNE_CHAN", -1),
+            ("PARAM_REQUEST_READ", "ICE_START_CHAN", -1),
+        ], raw  # 0x12F is past the last name: refused
         st = fc_status(sock, addr, 4, True)
-        assert st["fc"]["asks"] == 8 and st["fc"]["refused"] == 3
+        assert st["fc"]["asks"] == 11 and st["fc"]["refused"] == 3
+    finally:
+        proc.kill()
+        os.close(master)
+        os.close(slave)
+
+
+def test_an_agent_without_the_newest_names_answers_all_the_others(tmp_path, agent_cc):
+    """A new station with the camera's older agent: it refuses the three it does not have, and nothing else of that
+    request (the station's own order, the whole list)."""
+    import termios
+
+    from pymavlink.dialects.v20 import ardupilotmega as mavlink
+
+    from fc_link import PARAM_BATCH, PARAM_ORDER
+    from fc_switches import KNOB_PARAMS, MAV_PARAM_NAMES
+
+    source = (Path(__file__).resolve().parents[1] / "agent" / "uhagent.c").read_text(encoding="utf-8")
+    older = source.replace(', "TUNE", "TUNE_CHAN", "ICE_START_CHAN"};', "};")
+    assert older != source
+    (tmp_path / "older.c").write_text(older, encoding="utf-8")
+    binary = tmp_path / "older"
+    subprocess.run([agent_cc, "-O2", "-pthread", "-o", str(binary), str(tmp_path / "older.c")], check=True)
+    master, slave, path = open_pty(termios.B115200)
+    port = free_port()
+    link = {"port": path, "baud": 115200, "protocol": "MAVLink"}
+    conf = ca.config_text(link, KEY, "stop", [], control=False).replace(f"udp={ca.UDP_PORT}", f"udp={port}")
+    (tmp_path / "conf").write_text(conf)
+    proc = subprocess.Popen([str(binary), str(tmp_path / "conf")])
+    wait_listening(port, proc)
+    time.sleep(0.2)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.settimeout(1)
+    addr = ("127.0.0.1", port)
+    try:
+        assert fc_status(sock, addr, 1, True)["fc"]["reading"]
+        raw = b""
+        for n in range(0, len(PARAM_ORDER), PARAM_BATCH):
+            sock.sendto(ca.build_param_ask(10 + n, PARAM_ORDER[n : n + PARAM_BATCH], KEY), addr)
+            raw += read_all(master)
+        got = mavlink.MAVLink(None).parse_buffer(raw) or []
+        assert {m.get_type() for m in got} == {"PARAM_REQUEST_READ"}
+        assert [m.param_id for m in got] == [
+            MAV_PARAM_NAMES[i] for i in PARAM_ORDER if MAV_PARAM_NAMES[i] not in KNOB_PARAMS
+        ]
+        st = fc_status(sock, addr, 100, True)
+        assert st["fc"]["refused"] == 3 and st["fc"]["asks"] == len(MAV_PARAM_NAMES) - 3
     finally:
         proc.kill()
         os.close(master)
@@ -3940,7 +4041,7 @@ def test_closing_on_the_ground_parks_the_agent_with_the_controls_off(tmp_path):
     """Owner 2026-12-16 («Автоперевірка 2.1.31», picture ~4 s after the station's start): the agent stays (status only),
     its controls' bit goes off, the camera's session says «no controls» (any station may replace it), the key is kept."""
     vault, clock, shell, sock = _parked_on_the_ground(tmp_path)
-    assert shell.ran == [ca.PARK], shell.ran
+    assert _ran(shell) == [ca.PARK], shell.ran
     request = [d for d, _ in sock.sent if d[3] == 2][-1]
     assert not struct.unpack_from("<H", request, 11)[0] & 2, "the controls' bit off"
     record = json.loads(bytes(vault.get(ca.VAULT_KEY)).decode())
@@ -3986,7 +4087,7 @@ def test_closing_on_the_ground_stops_an_agent_whose_controls_cannot_go_off_live(
     agent._status = {}  # an agent started without the switch
     shell.ran.clear()
     agent.close()
-    assert shell.ran == [ca.STOP] and ca.VAULT_KEY not in vault.data
+    assert _ran(shell) == [ca.STOP] and ca.VAULT_KEY not in vault.data
 
 
 # --- the camera finds the station by itself (owner 2026-12-11, «завжди відновлюватись», item 2) ---------------------
@@ -5142,7 +5243,7 @@ def test_leaving_the_flight_screen_ends_the_controls_at_once(tmp_path, armed, fa
         agent._send()
         agent._ask_status()
     assert _kinds(sock, 1) == [] and not any(_bit(d) for d in _kinds(sock, 2))
-    assert ca.STOP not in shell.ran, "the agent is told first; nothing is killed before it answered"
+    assert ca.STOP not in _ran(shell), "the agent is told first; nothing is killed before it answered"
 
 
 def test_the_control_thread_sends_nothing_off_the_flight_screen(tmp_path):
@@ -5230,7 +5331,7 @@ def test_another_camera_flown_while_the_first_drone_may_be_in_the_air(tmp_path):
     agent._off_done()
     agent._ask_status()
     agent._ensure()
-    assert agent._device == "other" and ca.STOP not in shell.ran and not agent.enabled
+    assert agent._device == "other" and ca.STOP not in _ran(shell) and not agent.enabled
     assert agent._left == "cam"
     agent._devices.activeId = "cam"
     agent._device, agent._session = "cam", True  # its agent taken back by the camera's session file

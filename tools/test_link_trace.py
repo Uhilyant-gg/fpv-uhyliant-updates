@@ -249,3 +249,13 @@ def test_a_line_that_is_not_whole_ends_the_reading(tmp_path, bad):
         file.write('{"format":"uh-link","version":1}\n{"k":"c","t":5,"n":1,"dt":[0,9],"dn":[0,1]}\n' + bad)
         file.write('\n{"k":"c","t":50,"n":9,"dt":[0],"dn":[0]}\n')
     assert link_trace.load(path)["c"] == [(5, 1), (14, 2)]
+
+
+def test_whole_pictures_and_parameter_sets_are_read_and_a_damaged_line_ends_the_file(tmp_path):
+    path = tmp_path / "link.jsonl.gz"
+    good = [[1000, 0, 1, [33], ["4201ff"]], [2000, 1, 65535, [19], []]]
+    for last, expected in (([[3000, 0, 2, [33], ["zz"]]], good), ([[3000, 0, 2, [34], ["44"]]], None)):
+        with gzip.open(path, "wt", encoding="ascii") as file:
+            for line in ({"format": "uh-link", "version": 1}, {"k": "h", "rows": good}, {"k": "h", "rows": last}):
+                file.write(json.dumps(line) + "\n")
+        assert link_trace.load(path)["h"] == (expected or good + last)

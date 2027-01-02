@@ -134,7 +134,7 @@ def fill_archive(model, count=200, lost_every=7, now=1_780_000_000):
             rows,
         )
     model._load()
-    model.changed.emit()
+    model._tell()
     return [r[0] for r in rows]
 
 

@@ -83,6 +83,17 @@ tile = find("osd-timeLeft")
 assert tile.isVisible() and "1:35" in tile.property("tileText"), tile.property("tileText")
 assert overlay.tileLevel("timeLeft") == "warn"
 
+# The same look told again draws nothing again (the compass scale was drawn three times at every opening of a flight).
+drawn = []
+for canvas in ("osd-compass-scale", "osd-compass-pointer", "osd-horizon-canvas", "osd-horizon-fixed"):
+    find(canvas).keyChanged.connect(lambda canvas=canvas: drawn.append(canvas))
+overlay.setProperty("enabledElements", {"timeLeft": True, "reticle": True, "horizon": True})
+overlay.setProperty("scaleFactor", overlay.property("scaleFactor"))
+overlay.setProperty("marks", {"horizon": {"tilt": 0}})
+overlay.setProperty("marks", {})
+wait(50)
+assert not drawn, drawn
+
 # The horizon follows roll and pitch: turned by -roll, below/above the centre by f·tan(elevation).
 attitude = find("osd-horizon-attitude")
 horizon = find("osd-horizon")

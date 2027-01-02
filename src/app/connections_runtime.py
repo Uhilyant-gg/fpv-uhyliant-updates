@@ -291,6 +291,7 @@ class ConnectionsRuntime(QObject):
         self._auto_timer = QTimer(self)
         self._auto_timer.setInterval(link_auto.AUTO_TICK_MS)
         self._auto_timer.timeout.connect(self.auto_tick)
+        self._built_cameras = None  # the same without which one flies (_devices_changed)
         self._built_from = None  # the list of cameras the statuses were last made from (_streams_changed)
         for name, take in (("changed", self._devices_changed), ("streamsChanged", self._streams_changed)):
             signal = getattr(devices, name, None)
@@ -1329,8 +1330,20 @@ class ConnectionsRuntime(QObject):
 
     # --- internals -------------------------------------------------------------
     def _devices_changed(self):
+        """Opening and leaving a flight reads the cameras again and changes nothing here: then the screen is not told,
+        each ``changed`` counts every line of every camera anew."""
         self._built_from = getattr(self._devices, "items", None)
-        self._rebuild()
+        apart = ("active", "lastObservedAt", "lastSeenAddress")  # devices._TOLD_APART
+        cameras = [{k: v for k, v in x.items() if k not in apart} for x in self._devices.homeItems]
+        before = (self._built_cameras, self._shown())
+        self._built_cameras = cameras
+        self._rebuild(tell=False)
+        if before != (cameras, self._shown()):
+            self.changed.emit()
+
+    def _shown(self):
+        statuses = {d: {kind: dict(entry) for kind, entry in s.items()} for d, s in self._statuses.items()}
+        return statuses, dict(self._selected), dict(self._unheard_until)
 
     def _streams_changed(self):
         """A change of the cameras comes as «changed» and «streamsChanged» in a row, from one reading of the list (every
@@ -1363,7 +1376,7 @@ class ConnectionsRuntime(QObject):
             return "не налаштовано"
         return "камеру ще не підготовлено"
 
-    def _rebuild(self):
+    def _rebuild(self, tell=True):
         statuses = {}
         for device in self._devices.homeItems:
             device_id = device.get("id", "")
@@ -1401,7 +1414,8 @@ class ConnectionsRuntime(QObject):
         self._selected = {k: v for k, v in self._selected.items() if k in statuses}
         self._update_push_statuses(emit=False)
         self._sync_listeners()
-        self.changed.emit()
+        if tell:
+            self.changed.emit()
 
     def forget(self, device_id):
         """A camera deleted from the archive: its addresses, push port and chosen connection go."""

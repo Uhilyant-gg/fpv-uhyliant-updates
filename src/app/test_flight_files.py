@@ -104,6 +104,7 @@ def test_a_disk_that_came_back_has_the_whole_flight_at_its_end(tmp_path, monkeyp
     disk.bad.clear()
     files.add(SECONDS, line(2))
     assert files.finish(lambda folder: {}) == home and rows(home) == [1, 2]
+    ff.settle(5)  # the copies go in a thread: the screen does not wait for it
     assert not spare.exists() and not files.moved
 
 
@@ -246,6 +247,49 @@ def test_a_spare_file_held_by_another_program_does_not_lose_a_saved_flight(tmp_p
 
     monkeypatch.setattr(ff.Path, "unlink", held)
     assert files.finish(lambda folder: {}) == home and rows(home) == [1]
+
+
+def test_leaving_a_short_visit_waits_for_no_disk_and_the_quit_does(tmp_path, monkeypatch):
+    """Deleting its folder held the screen's thread for up to 0.2 s at every short look at the flight screen."""
+    home, waits, held = tmp_path / "home", [], threading.Event()
+    files = ff.FlightFiles(home, {})
+    files.add(SECONDS, line(1))
+    assert files.finish(lambda folder: {}) == home
+    wait, rmtree = threading.Event.wait, ff.shutil.rmtree
+
+    def noted(event, timeout=None):
+        if threading.current_thread() is threading.main_thread():
+            waits.append(timeout)
+        return wait(event, timeout)
+
+    def slow(*args, **more):
+        wait(held, 5)
+        return rmtree(*args, **more)
+
+    monkeypatch.setattr(ff.shutil, "rmtree", slow)
+    monkeypatch.setattr(threading.Event, "wait", noted)
+    files.remove()
+    assert not [s for s in waits if s is not None], "only Thread.start's own"
+    held.set()
+    ff.settle(5)
+    assert not home.exists()
+
+
+def test_a_short_visit_goes_also_while_somebody_reads_it(tmp_path, monkeypatch):
+    home, tries, rmtree = tmp_path / "home", [], ff.shutil.rmtree
+    files = ff.FlightFiles(home, {})
+    files.add(SECONDS, line(1))
+    assert files.finish(lambda folder: {}) == home
+
+    def held(folder, **more):
+        tries.append(folder)
+        if len(tries) > 2:  # the list of flights has read its file
+            rmtree(folder, **more)
+
+    monkeypatch.setattr(ff.shutil, "rmtree", held)
+    files.remove()
+    ff.settle(5)
+    assert not home.exists() and len(tries) == 3
 
 
 def test_a_short_visit_does_not_come_back_when_the_disk_answers(tmp_path, monkeypatch, quick):

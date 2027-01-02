@@ -110,6 +110,92 @@ def test_a_standing_disk_never_holds_the_video(tmp_path, monkeypatch):
     file.close()
 
 
+def unit(kind, *body):
+    return bytes([kind << 1, 1, *body])
+
+
+def test_whole_pictures_and_parameter_sets_are_told_without_the_picture(tmp_path):
+    clock = Clock()
+    rec = quiet(tmp_path, clock)
+    sps, pps = unit(33, 7, 8), unit(34, 9)
+    joined = unit(48) + b"".join(len(n).to_bytes(2, "big") + n for n in (sps, pps, unit(1, 200, 201)))
+
+    def came(seq, payload, kind=97):
+        rec.packet(rtp(seq, kind=kind, body=0) + payload, clock.t + seq / 1000, "h265")
+
+    came(1, sps)
+    came(2, unit(1, 222, 223, 224))  # an ordinary picture
+    came(3, joined)
+    came(4, unit(49, 0x80 | 20, 222, 223, 224), kind=99)  # a whole picture's first piece, then the next one
+    came(5, unit(49, 20, 222, 223, 224), kind=99)
+    came(6, unit(48) + b"\0\4" + unit(1, 222, 223))
+    came(7, unit(19, 222, 223, 224))
+    came(8, sps, kind=98)  # the sound
+    came(9, unit(48) + b"\xff")  # cut short
+    rec.close()
+    (line,) = of(lines(tmp_path / lr.FILE), "h")
+    assert line["rows"] == [
+        [1000, 0, 1, [33], [sps.hex()]],
+        [3000, 0, 3, [33, 34, 1], [sps.hex(), pps.hex()]],
+        [4000, 1, 4, [20], []],
+        [7000, 0, 7, [19], []],
+    ]
+
+
+def heads_of(folder):
+    return [row for line in of(lines(folder / lr.FILE), "h") for row in line["rows"]]
+
+
+PICTURE = b"\xde\xad\xbe\xef" * 20
+
+
+@pytest.mark.parametrize("codec", ["h264", "", "vp9"])
+@pytest.mark.parametrize("kind", [96, 97, 127])
+def test_h264_and_an_unknown_codec_never_leave_a_picture_in_the_file(tmp_path, codec, kind):
+    rec = quiet(tmp_path)
+    relay = RtpRelay(1, 2, codec=codec)
+    rec.follow(relay, "")
+    for seq, head in enumerate(
+        (b"\x41\x9a", b"\x61\x9a", b"\x65\x88", b"\x40\x01", b"\x42\x01", b"\x60\x01\0\x54\x42\x01")
+    ):
+        relay._tape(rtp(seq, kind=kind, body=0) + head + PICTURE, 100.1)
+    rec.close()
+    with gzip.open(tmp_path / lr.FILE, "rt", encoding="ascii") as file:
+        assert "deadbeef" not in file.read()
+    assert heads_of(tmp_path) == []
+
+
+def test_the_codec_follows_the_stream_when_it_changes_in_flight(tmp_path):
+    rec = quiet(tmp_path)
+    old, new, other = RtpRelay(1, 2), RtpRelay(1, 2, codec="h264"), RtpRelay(1, 2)
+    sps = unit(33, 7, 8)
+    rec.follow(old, "")
+    tape = old.tape
+    old._tape(rtp(1, body=0) + sps, 100.001)
+    old._tape(rtp(2, body=0) + b"\x41\x9a" + PICTURE, 100.002)  # the camera changed, the relay does not know yet
+    rec.follow(new, "")
+    new._tape(rtp(3, body=0) + b"\x42\x01" + PICTURE, 100.003)
+    new._tape(rtp(4, kind=99, body=0) + sps, 100.004)  # camera 2 stays H.265
+    old.tape = tape  # its thread's last packet, after the change
+    old._tape(rtp(5, body=0) + sps, 100.005)
+    rec.follow(other, "")
+    other._tape(rtp(6, kind=96, body=0) + sps, 100.006)
+    rec.close()
+    assert [(row[1], row[2], row[4]) for row in heads_of(tmp_path)] == [
+        (0, 1, [sps.hex()]), (1, 4, [sps.hex()]), (0, 5, [sps.hex()]), (0, 6, [sps.hex()])
+    ]  # fmt: skip
+
+
+def test_a_set_too_long_to_be_one_is_not_written(tmp_path):
+    rec = quiet(tmp_path)
+    long, right = unit(33) + bytes(lr.SET_BYTES), unit(33) + bytes(lr.SET_BYTES - 2)
+    rec.packet(rtp(1, body=0) + long, 100.001, "h265")
+    rec.packet(rtp(2, body=0) + unit(48) + len(long).to_bytes(2, "big") + long, 100.002, "h265")
+    rec.packet(rtp(3, body=0) + right, 100.003, "h265")
+    rec.close()
+    assert [row[3:] for row in heads_of(tmp_path)] == [[[33], []], [[33], []], [[33], [right.hex()]]]
+
+
 def test_the_relays_thread_pays_next_to_nothing(tmp_path):
     rec, data = quiet(tmp_path), rtp(1, body=1400)
     best = 1.0
@@ -268,7 +354,7 @@ def test_an_unanswered_exchange_is_kept_as_lost(tmp_path):
 def test_a_broken_recorder_leaves_the_relay_working():
     relay = RtpRelay(1, 2)
 
-    def broken(_data, _now):
+    def broken(_data, _now, _codec):
         raise ValueError
 
     relay.tape = broken

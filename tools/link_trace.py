@@ -99,6 +99,13 @@ def _times(line) -> list:
                 raise ValueError
             _whole(*(row[:7] if kind == "f" else row if row[3] is not None else row[:1]))
         return [row[0] for row in line["rows"]]
+    if kind == "h":
+        for row in line["rows"]:
+            at, stream, seq, types, sets = row
+            _whole(at, stream, seq, *types)
+            for each in sets:
+                bytes.fromhex(each)
+        return [row[0] for row in line["rows"]]
     if kind == "q":
         _whole(*line["row"][:2])
         if len(line["row"]) != 11:
@@ -123,6 +130,7 @@ def load(path) -> dict:
     """The recording's lines as lists; a file cut short or damaged at its end (the PC went off) is read as far as it is
     good. ``new``: [(the old stream's last packet, the new one's first)], where the camera's encoder began anew."""
     out: dict = {"head": {}, "v": [], "w": [], "a": [], "s": [], "f": [], "p": [], "c": [], "q": [], "x": [], "end": {}}
+    out["h"] = []  # whole pictures and parameter sets; not in recordings made before 2.1.54
     out["new"] = []
     top: dict = {}
     for line in _lines(path):
@@ -131,7 +139,7 @@ def load(path) -> dict:
             if line.get("format") != "uh-link" or line.get("version") != 1:
                 raise ValueError("не запис каналу uh-link 1")
             out["head"] = line
-        elif kind in ("f", "p"):
+        elif kind in ("f", "p", "h"):
             out[kind] += line["rows"]
         elif kind == "q":
             out["q"].append(line["row"])
@@ -199,7 +207,7 @@ def clock(probes):
 def _shifted(rec, first, last):
     """The recording from ``first`` to ``last`` (µs), its time counted from ``first``."""
     out = {**rec}
-    for kind in ("v", "w", "a", "s", "c", "f"):
+    for kind in ("v", "w", "a", "s", "c", "f", "h"):
         out[kind] = [(row[0] - first, *row[1:]) for row in rec[kind] if first <= row[0] <= last]
     out["p"] = [
         (p[0] - first, p[1], p[2], None if p[3] is None else p[3] - first) for p in rec["p"] if first <= p[0] <= last

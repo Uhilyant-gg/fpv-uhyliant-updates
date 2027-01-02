@@ -62,6 +62,8 @@ FIELDS = {
     "new": "on a «v» line: the camera's encoder began a new stream here, its numbers and times start from another place",
     "a": "the sound's packets, the same",
     "s": "spare packets: t, dt, b, n the first number of the group each one protects",
+    "h": "the beginnings of whole pictures and the parameter sets (H.265), rows [arrival, 0 the main video 1 camera 2, RTP "
+    "number, NAL types in the packet, the parameter sets in it as hex]; never a byte of a picture",
     "f": "frames as the camera's encoder tells them, rows [arrival, RTP time, first number, packets, sending began, "
     "sending ended, captured, encoded bytes, type 0 P 1 I 2 IDR, packets its socket refused so far]; the three moments on the "
     "camera's clock",
@@ -105,6 +107,10 @@ SLOW = (
     "gDishState",
 )
 _RTP = struct.Struct("!BBHI")
+WHOLE = range(16, 22)  # H.265 NAL types: pictures that need no other
+SETS = range(32, 35)
+TOLD = frozenset((*WHOLE, *SETS, 48))  # 48: several units in one packet
+SET_BYTES = 512  # a parameter set is some tens of bytes; a longer one is not written
 
 
 def wanted(env=None) -> bool:
@@ -163,9 +169,19 @@ class LinkRecorder:
         else:
             self._in.append(item)
 
-    def packet(self, data, now):
-        """A packet from the camera, as the relay read it (its thread)."""
+    def packet(self, data, now, codec=""):
+        """A packet from the camera, as the relay read it (its thread). ``codec``: the main video's, said by the relay
+        with every packet, so a relay that takes over in flight never speaks for the one before."""
         self.put((0, now, len(data), data[:12]))
+        # Camera 2 (type 99) is always H.265. The second byte of every H.265 unit here is 1 and the first one even: an
+        # H.264 slice (0x41, 0x61) never passes for a set, even if the camera changed its codec and nobody knows yet.
+        video = data[1] & 0x7F if len(data) > 14 and data[0] == 0x80 else 98
+        if (video == 99 or (video != 98 and codec == "h265")) and _h265(data[12:14]):
+            kind = data[12] >> 1 & 0x3F
+            if kind == 49 and data[14] & 0x80:  # the first piece of a picture sent in several
+                kind = data[14] & 0x3F
+            if kind in TOLD:
+                self.put((6, now, data[:15] if kind in WHOLE else data[: 13 + SET_BYTES] if kind in SETS else data))
 
     def control(self, seq):
         """A control frame just sent (the control thread)."""
@@ -228,7 +244,7 @@ class LinkRecorder:
         for _ in range(len(self._in) // SLICE + 1):
             items = [self._in.popleft() for _ in range(min(SLICE, len(self._in)))]
             packets: dict = {}
-            controls, frames, probes = [], [], []
+            controls, frames, probes, heads = [], [], [], []
             for item in items:
                 kind = item[0]
                 if kind == 0:
@@ -241,12 +257,17 @@ class LinkRecorder:
                     self._line({"k": "x", "t": self._us(item[1]), **item[2]})
                 elif kind == 4:
                     frames.append([self._us(item[1]), *item[2]])
+                elif kind == 6:
+                    if row := _head(item[2]):
+                        heads.append([self._us(item[1]), *row])
                 else:
                     probes.append([self._us(item[1]), *item[2], None if item[3] is None else self._us(item[3])])
             for name, rows in packets.items():
                 self._packets(name, rows)
             if controls:
                 self._line({"k": "c", "t": controls[0][0], "n": controls[0][1], **_steps(controls, ("dt", "dn"))})
+            if heads:
+                self._line({"k": "h", "rows": heads})
             if frames:
                 self._line({"k": "f", "rows": frames})
             if probes:
@@ -331,6 +352,30 @@ class LinkRecorder:
         late = any(thread.is_alive() for thread in self._threads)
         ended = self.ended or ("stuck" if late else "")
         return {"file": FILE, "bytes": 0 if late else self.size(), "dropped": self.dropped, "ended": ended}
+
+
+def _h265(unit) -> bool:
+    return len(unit) > 1 and not unit[0] & 0x81 and unit[1] == 1
+
+
+def _head(data):
+    """[stream, RTP number, NAL types, the parameter sets in hex] of a packet; None: nothing of the kind in it."""
+    kind, units = data[12] >> 1 & 0x3F, []
+    if kind == 48:
+        at = 14
+        while at + 2 < len(data):
+            size = int.from_bytes(data[at : at + 2], "big")
+            units.append(data[at + 2 : at + 2 + size])
+            at += 2 + size
+    else:
+        units.append(data[12:])
+    types = [data[14] & 0x3F] if kind == 49 else [unit[0] >> 1 & 0x3F for unit in units if _h265(unit)]
+    if not any(t in WHOLE or t in SETS for t in types):
+        return None
+    sets = (
+        [] if kind == 49 else [u.hex() for u in units if _h265(u) and u[0] >> 1 & 0x3F in SETS and len(u) <= SET_BYTES]
+    )
+    return [int(data[1] & 0x7F == 99), int.from_bytes(data[2:4], "big"), types, sets]
 
 
 def _signed(step: int, bits: int) -> int:
