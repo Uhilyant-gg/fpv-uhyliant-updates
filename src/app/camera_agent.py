@@ -631,6 +631,7 @@ class CameraAgent(QObject):
         self._sent: list = []
         self._judge_heard = 0.0  # the camera's last answer at the last look of the judge
         self._judge = rc_readback.TakesJudge()  # does the flight controller take them (its read-back, over time)
+        self._refused = ""  # the camera whose controller was last read not to; gone only when it is read to (or «off»)
         self._axes = stick_axes.StickAxes()  # does each stick move its own axis (a warning only)
         self._axes_of = None  # whose verdict it is (the camera)
         self._sent_count = 0  # control frames sent this session
@@ -1603,6 +1604,8 @@ class CameraAgent(QObject):
                 time.monotonic() if now is None else now, read, protocol, telemetry.get("rcChannelsAt")
             )
             frames = self._judge.frames()
+        if after is not None:
+            self._refused = "" if after else self._device
         if after is not before:
             self.changed.emit()
         self._judge_axes(time.monotonic() if now is None else now, telemetry, frames, protocol)
@@ -1678,7 +1681,8 @@ class CameraAgent(QObject):
         state = (self._status or {}).get("state", "")
         if why not in ("пульт не відповідає", "камера перезапустилась"):
             why = ""  # the silence and the agent's state say it themselves
-        if not why and self.takes is False:
+        # A break of the link may start the verdict anew (the camera restarted): «not known yet» is no «takes them again».
+        if not why and (self.takes is False or self.takes is None and self._refused and self._refused == self._device):
             why = "польотник не бере команди"
         late = time.monotonic() - self._status_at - STATUS_MS / 1000
         return {
@@ -1988,6 +1992,7 @@ class CameraAgent(QObject):
             self._refuse("Вимкніть ARM тумблером на пульті: з увімкненим ARM керування не вмикається.")
             return
         if not on:
+            self._refused = ""  # the pilot's own new start
             if self._live and self._session:
                 self._control_off_live()  # the agent stays, its port stays open: only the bit goes off
                 return
