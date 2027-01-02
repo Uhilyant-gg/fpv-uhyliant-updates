@@ -220,6 +220,7 @@ class Driver:
         self.rt = rt  # the station's runtimes: without them no flight is opened or left
         self._looked_at = ""  # the camera whose flight controller is asked before «Політ»
         self.context = QQmlEngine.contextForObject(root)
+        self._expressions = {}  # text -> what qml() made of it
         self._presser, self._roller = _mouse(1, root), _mouse(2, root)
         self._clock = 0
         self._not_off: set[str] = set(
@@ -289,8 +290,13 @@ class Driver:
 
     # --- what is there -------------------------------------------------------------------------------------------------
     def qml(self, text):
-        """Runs constant QML of this package in Main.qml's context."""
-        expression = QQmlExpression(self.context, self.root, text)
+        """Runs constant QML of this package in Main.qml's context. Each text is made once: Qt compiles every new
+        expression anew and keeps 3.6 KB of it until the station closes, and watch() asks four times a second
+        (51 MB an hour, 2027-01-02)."""
+        expression = self._expressions.get(text)
+        if expression is None:
+            expression = self._expressions[text] = QQmlExpression(self.context, self.root, text, self.root)
+        expression.clearError()
         value = expression.evaluate()
         if expression.hasError():
             raise Refused("QML: " + expression.error().toString())
