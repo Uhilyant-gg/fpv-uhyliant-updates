@@ -1844,6 +1844,8 @@ class WireGuardHub(QObject):
                 self._flight_since = None  # on another way now: first over the hub is who flies over it
             elif self._flight_since is None:
                 self._flight_since = getattr(self._backend, "own_flight", lambda: None)() or time.time()
+                # A list that waits goes now, not after a long pause.
+                self._say_at, self._say_pause = -1e18, LIST_AGAIN_S
         since, tunnel = self._flight_since or 0.0, self._over_tunnel
         self._sign_up, self._sign_busy = flown, True
 

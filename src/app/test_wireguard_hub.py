@@ -2269,6 +2269,33 @@ def test_a_list_that_the_task_did_not_take_goes_again(pc):
     assert len(sent) == before + 1
 
 
+def test_a_flight_opened_during_a_long_pause_does_not_wait_for_its_list(pc):
+    first = pc.station()
+    first.install()
+    now = [100.0]
+    first._clock = lambda: now[0]
+    flying(first)
+    first.flying = lambda: False  # its camera is in the list already, nobody flies yet
+    sent, apply = [], first._backend.apply
+    first._backend.apply = lambda text: sent.append(text) or (False, "task refused")
+    first._say_list = True
+    for _ in range(200):  # nobody flies: refused again and again, ever rarer
+        first.directTick()
+        now[0] += 1
+    before = len(sent)
+    assert first._say_list and first._say_at - now[0] > wh.LIST_AGAIN_S
+    first._backend.apply = lambda text: sent.append(text) or apply(text)
+    first.flying = lambda: True
+    first.heartbeat()
+    first.directTick()
+    assert len(sent) == before + 1 and not first._say_list
+    for _ in range(wh.LIST_RARE_S):
+        first.heartbeat()
+        first.directTick()
+        now[0] += 1
+    assert len(sent) == before + 1, "once, not at every heartbeat"
+
+
 def test_a_flight_whose_sign_cannot_be_written_is_known_by_its_mark(pc):
     first, second = pc.station(), pc.station("second-account")
     first.install()

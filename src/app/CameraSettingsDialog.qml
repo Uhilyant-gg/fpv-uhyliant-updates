@@ -101,30 +101,35 @@ Popup {
  // A network marked «не працює» is never taken without an explicit «Так».
  property string confirmBroken: ""
  property bool confirmHub: false
- // The camera that goes over to WireGuard once the setup is done: never before, it would be left on a dead network.
- property string hubFor: ""
- // The person's choices up to the press: one more since then (on the home card too) = that later choice stays.
- property int hubPicks: 0
+ // The cameras that go over to WireGuard once the setup is done: never before, they would be left on a dead network.
+ // id: the person's choices up to the press; one more since then (on the home card too) = that later choice stays.
+ property var hubWaits: ({})
  function picksOf(id) { return typeof connectionsRuntime.picksFor === "function" ? connectionsRuntime.picksFor(id) : 0 }
- function hubWait() { hubFor = deviceId; hubPicks = picksOf(deviceId) }
- function hubDrop() { if (hubFor === deviceId) hubFor = ""; confirmHub = false }
+ function hubWait() { var w = Object.assign({}, hubWaits); w[deviceId] = picksOf(deviceId); hubWaits = w }
+ function hubForget() { var w = Object.assign({}, hubWaits); delete w[deviceId]; hubWaits = w }
+ function hubDrop() { hubForget(); confirmHub = false }
  property bool hubTried: false  // a setup begun here came to nothing
  // Nothing here to fly over: also after a failed try, else there is no second one.
  function hubOff() { return wireguardHub.state === "absent" || (wireguardHub.state === "failed" && (wireguardHub.kept === true || hubTried)) }
  function hubMoved() {
-  if (hubFor === "" || wireguardHub.state === "installing") return
-  var id = hubFor
-  hubFor = ""
+  var waits = hubWaits, ids = Object.keys(waits)
+  if (!ids.length || wireguardHub.state === "installing") return
+  hubWaits = ({})
   if (wireguardHub.state !== "ready" && wireguardHub.state !== "joining") {
    hubTried = true
-   if (id === deviceId) confirmHub = true  // the card says why, its button tries again
+   if (ids.indexOf(deviceId) >= 0) confirmHub = true  // the card says why, its button tries again
    return
   }
   confirmHub = false
   // A flight opened since the press: its video is never sent another way by a setup that ended.
   if (typeof account !== "undefined" && account && account.inFlight) return
-  if (picksOf(id) !== hubPicks) return
-  connectionsRuntime.select(id, "cloud")
+  for (var i = 0; i < ids.length; i++) {
+   if (picksOf(ids[i]) !== waits[ids[i]]) continue
+   // «Дозволено» taken off WireGuard meanwhile is the later word too.
+   var p = typeof connectionsRuntime.linkPrefsFor === "function" ? connectionsRuntime.linkPrefsFor(ids[i]) : ({})
+   if (p.allowed && p.allowed.cloud === false) continue
+   connectionsRuntime.select(ids[i], "cloud")
+  }
  }
  Connections { target: root.hubKnown ? wireguardHub : null; function onChanged() { root.hubMoved() } }
  function pick(kind) {
@@ -662,8 +667,8 @@ Popup {
      spacing: 6
      WindowButton {
       objectName: "cameraHubYes"; text: "Налаштувати WireGuard"
-      enabled: root.hubFor === ""
-      onClicked: { root.hubWait(); if (!wireguardHub.setUp(hubAsk.title)) root.hubFor = "" }
+      enabled: Object.keys(root.hubWaits).length === 0
+      onClicked: { root.hubWait(); if (!wireguardHub.setUp(hubAsk.title)) root.hubForget() }
      }
      WindowButton { objectName: "cameraHubNo"; text: "Скасувати"; primary: true; onClicked: root.hubDrop() }
      Item { Layout.fillWidth: true }
