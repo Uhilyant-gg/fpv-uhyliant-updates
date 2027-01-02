@@ -615,6 +615,7 @@ class CameraAgent(QObject):
         self._notifier = None
         self._status: dict = {}
         self._status_at = 0.0
+        self._answer_at = -1e9  # the last answer itself: a move to another path lends _status_at a second (_move_to)
         self._steered_at = 0.0  # this station's last channels went out
         # seq -> (asked at by time.perf_counter, frames sent by then, the path asked). Not time.monotonic: on Windows
         # (Python 3.11) it steps by 15.6 ms, the delay read 0 or 16 ms and the agent moved paths on that noise.
@@ -3514,7 +3515,7 @@ class CameraAgent(QObject):
             elif not plain and not foreign:
                 self._slots_seq = (signed, status["seq"])
             self._status = status
-            self._status_at = time.monotonic()
+            self._status_at = self._answer_at = time.monotonic()
             self._former = None  # the key in use is answered
             if self._quiet and self._quiet[0] == self._device:
                 self._quiet = None
@@ -4474,8 +4475,12 @@ class CameraAgent(QObject):
 
     def answers_here(self, device_id) -> bool:
         """The pilot's own station: no failed question stops the restart he has confirmed. A session just taken up again
-        is no proof before its agent has answered: the drone may have been taken meanwhile."""
-        return self._take_word(device_id) == "own" and bool(self._enabled or self._status)
+        is no proof before its agent has answered: the drone may have been taken meanwhile. Nor is an answer older than
+        the time after which another station may take it: TAKEOVER_S in the flight screen, at once at home."""
+        if self._take_word(device_id) != "own" or not (self._enabled or self._status):
+            return False
+        heard = max(self._answer_at, self._started_at if self._enabled else -1e9)
+        return time.monotonic() - heard < (TAKEOVER_S if self._flown() else ANSWER_MAX_AGE)
 
     @Slot(str, result=str)
     def restartWhy(self, device_id):
