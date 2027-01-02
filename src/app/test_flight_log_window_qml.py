@@ -8,9 +8,9 @@ import sys
 from pathlib import Path
 
 SCRIPT = r"""
-import os, sys, tempfile
+import os, sys, tempfile, time
 from pathlib import Path
-from PySide6.QtCore import QObject, QSettings, QUrl
+from PySide6.QtCore import Property, QObject, QSettings, QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow  # noqa: F401 - gives the root object its Quick type
@@ -26,7 +26,20 @@ box = fl.BlackBoxRuntime(
     lambda: {}, lambda: {}, settings=QSettings(str(tmp / "s.ini"), QSettings.IniFormat),
     default_folder=str(tmp / "box"), run_async=False,
 )
+videos = tmp / "videos"
+videos.mkdir()
+for clock, ended in (("10-45-40", "10:46:00"), ("12-00-00", "12:05:00")):
+    film = videos / f"FPV_CDA2F2_2026-12-16_{clock}.mp4"
+    film.write_bytes(b"x")
+    at = time.mktime(time.strptime("2026-12-16 " + ended, "%Y-%m-%d %H:%M:%S"))
+    os.utime(film, (at, at))
+
+class Dvr(QObject):
+    folder = Property(str, lambda self: str(videos), constant=True)
+
+dvr = Dvr()
 engine = QQmlApplicationEngine()
+engine.rootContext().setContextProperty("dvrRuntime", dvr)
 engine.rootContext().setContextProperty("blackBox", box)
 engine.loadData('''
 import QtQuick
@@ -57,6 +70,8 @@ def click(name):
 panel = get("panel")
 assert get("flightLogBadge").property("text") == "обривів: 1"
 assert get("flightTileBreaks") is not None
+assert get("flightLogTitle").property("text").startswith("CDA2F2"), "the answer came to the page"
+assert get("flightLogVideo").isVisible() and len(panel.property("videos")) == 1
 assert not get("flightLogDeleteCancel").isVisible()
 click("flightLogDelete")
 assert folder.exists() and panel.property("closeBlocked"), "the first click only asks"
@@ -66,6 +81,33 @@ assert folder.exists() and not panel.property("closeBlocked")
 click("flightLogDelete")
 click("flightLogDelete")
 assert not folder.exists() and box.flights == []
+for day in range(1, 29):
+    flight = tmp / "box" / f"2026-11-{day:02d}_10-00-00 CDA2F2"
+    flight.mkdir(parents=True)
+    (flight / "summary.json").write_text('{"v": %d}' % fl.SUMMARY_VERSION, encoding="utf-8")
+    (flight / fl.HEADER).write_text("{}")
+box.refresh()
+QTest.qWait(100)
+rows = get("flightLogList")
+def top():
+    # the flight at the upper edge, and how much of it is scrolled away
+    seen = [i for i in rows.property("contentItem").childItems() if i.objectName() == "flightLogItem" and i.isVisible()]
+    edge = rows.property("contentY")
+    first = min((i for i in seen if i.y() + i.height() > edge), key=lambda i: i.y())
+    row = first.property("modelData")  # PySide6 6.8 (CI) gives a QJSValue, 6.12 a dict
+    row = row.toVariant() if hasattr(row, "toVariant") else row
+    return row["path"], round(edge - first.y())
+assert rows.property("count") == 28, (rows.property("count"), len(box.flights))
+rows.setProperty("contentY", 760)
+QTest.qWait(50)
+before = top()
+flight = tmp / "box" / "2026-12-30_10-00-00 CDA2F2"  # a new one, above
+flight.mkdir()
+(flight / "summary.json").write_text('{"v": %d}' % fl.SUMMARY_VERSION, encoding="utf-8")
+(flight / fl.HEADER).write_text("{}")
+box.refresh()
+QTest.qWait(50)
+assert rows.property("count") == 29 and top() == before, f"the list stays where the pilot scrolled it: {before} {top()}"
 print("OK")
 sys.stdout.flush()
 os._exit(0)

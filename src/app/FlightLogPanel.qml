@@ -29,8 +29,9 @@ Item {
  function choose(path) {
   selected = path
   confirmDelete = false
-  details = path ? blackBox.flightDetails(path) : ({})
-  videos = path && typeof dvrRuntime !== "undefined" && dvrRuntime ? blackBox.flightVideos(path, dvrRuntime.folder) : []
+  details = ({})
+  videos = []
+  if (path) blackBox.askFlight(path, typeof dvrRuntime !== "undefined" && dvrRuntime ? dvrRuntime.folder : "")
  }
  function chooseFirst() {
   var list = blackBox.flights
@@ -55,7 +56,12 @@ Item {
   blackBox.reload()
   chooseFirst()
  }
- Connections { target: blackBox; function onChanged() { root.chooseFirst() } }
+ Connections {
+  target: blackBox
+  function onChanged() { root.chooseFirst() }
+  function onDetailsRead(path, details) { if (path === root.selected) root.details = details }
+  function onVideosRead(path, videos) { if (path === root.selected) root.videos = videos }
+ }
 
  ColumnLayout {
   anchors.fill: parent
@@ -71,7 +77,8 @@ Item {
   PlainText { visible: blackBox.error !== ""; text: blackBox.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   PlainText {
    visible: blackBox.flights.length === 0
-   text: "Польотів ще немає. Кожен політ записується сам, коли відкривається екран польоту."
+   objectName: "flightLogNote"
+   text: blackBox.flightsNote
    color: root.sub; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
   }
   Item { visible: blackBox.flights.length === 0; Layout.fillHeight: true }
@@ -95,7 +102,23 @@ Item {
      anchors.margins: 8
      clip: true
      spacing: 4
-     model: blackBox.flights
+     // The list is read and counted in parts: a new one leaves the pilot where he scrolled, on the same flight.
+     readonly property var flights: blackBox.flights
+     function show() {
+      var at = -1, path = "", inside = 0
+      for (var y = 0; !atYBeginning && at < 0 && y < 80; y += 4) at = indexAt(1, contentY + y)  // a day's name is no row
+      if (at >= 0) { path = model[at].path; inside = contentY - itemAtIndex(at).y }
+      model = flights
+      for (var i = 0; path && i < flights.length; i++) {
+       if (flights[i].path !== path) continue
+       positionViewAtIndex(i, ListView.Beginning)
+       contentY = itemAtIndex(i).y + inside
+       returnToBounds()
+       return
+      }
+     }
+     onFlightsChanged: show()
+     Component.onCompleted: show()
      ScrollBar.vertical: ScrollBar { policy: list.contentHeight > list.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
      section.property: "day"
      section.delegate: PlainText {
@@ -146,7 +169,7 @@ Item {
         }
         PlainText {
          objectName: "flightLogItemLine"
-         text: row.modelData.finished ? [row.modelData.duration, row.modelData.reach].filter(function(x) { return !!x }).join(" · ") : "станцію закрито під час польоту"
+         text: [row.modelData.running ? "політ триває" : row.modelData.finished ? "" : "станцію закрито під час польоту", row.modelData.duration, row.modelData.reach].filter(function(x) { return !!x }).join(" · ")
          color: row.modelData.finished ? theme.winText2 : theme.winWarnText
          font.family: theme.font; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true
         }

@@ -5,7 +5,7 @@ import json
 
 import flight_journal as fj
 import flight_log as fl
-from test_flight_log import make
+from test_flight_log import make, recounted
 
 
 def second(t, lost=False, fps=10, **more):
@@ -40,6 +40,7 @@ def test_the_badge_counts_the_same_breaks_as_the_details(tmp_path):
     rt, _, _ = make(tmp_path, [{}])
     old_flight(tmp_path / "box")
     rt.refresh()
+    recounted(rt)
     flight = rt.flights[0]
     details = rt.flightDetails(flight["path"])
     tiles = {t["label"]: t for t in details["tiles"]}

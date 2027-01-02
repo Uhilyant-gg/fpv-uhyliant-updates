@@ -138,3 +138,16 @@ def test_the_account_is_still_there_after_a_power_cut(tmp_path):
     path.write_bytes(b"\0" * 300)
     again = AccountRuntime(path)
     assert [a["callsign"] for a in again.accounts] == ["Сокіл"]
+
+
+def test_a_kept_file_is_not_read_back_for_its_copy(tmp_path, monkeypatch):
+    # 2.1.54-rc10: the screen stood 3.2 s after a start while the file just written was read for its copy.
+    path = tmp_path / "ui-preferences.json"
+    asked, real = [], json_store.Path.read_bytes
+    monkeypatch.setattr(json_store.Path, "read_bytes", lambda self: asked.append(self) or real(self))
+    json_store.write_json_atomic(path, {"назва": "один\nдва", "n": [1, 2]}, ensure_ascii=False, indent=1)
+    assert asked == []
+    assert json_store.settle()
+    assert json_store.copy_path(path).read_bytes() == path.read_bytes(), "the copy holds the file byte for byte"
+    json_store.forget_session()
+    assert json_store.read_json(path) == {"назва": "один\nдва", "n": [1, 2]}
