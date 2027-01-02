@@ -231,6 +231,56 @@ def test_a_viewer_who_leaves_takes_no_logs_from_the_pilots_camera(tmp_path):
     assert not pull(tmp_path / "b", lambda: there.pop(0)) and len(tries) == 1, "somebody took the drone between tries"
 
 
+def test_the_logs_of_an_own_flight_without_telemetry_wait_until_nobody_flies(tmp_path):
+    """A viewer looked on as the pilot left: the drone is his within a second, and armed or not was never known."""
+    now, mine, tries = [0.0], [True], []
+    seat = camera_logs.Seat(lambda device: not mine[0], clock=lambda: now[0])
+    seat.note("c1", None)
+    mine[0] = False
+    assert seat.waits("c1") and not seat.waits("c2") and not seat.waits("") and seat.leave_alone("c1")
+
+    @contextmanager
+    def shell_for(host):
+        tries.append(now[0])
+        yield Shell(0, [])
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    def pull(name, free, folder=True):
+        now[0] = 0.0
+        tries.clear()
+        path = tmp_path / name
+        if folder:
+            path.mkdir()
+        elsewhere = lambda: seat.leave_alone("c1")  # noqa: E731
+        done = camera_logs.pull(path, lambda: "192.0.2.10", shell_for, sleep=sleep, elsewhere=elsewhere, free=free)
+        return done, path
+
+    done, path = pull("a", lambda: now[0] >= 300)
+    assert done and tries == [300.0], "not one login before"
+    assert (path / fr.CAMERA_LOGS / "logread.txt").exists()
+    done, path = pull("b", lambda: False)
+    assert not done and tries == [] and now[0] == camera_logs.LATER_S, "not for ever"
+    assert "довго керувала інша" in (path / fr.CAMERA_LOGS / "README.txt").read_text(encoding="utf-8")
+
+    def deleted():
+        import shutil
+
+        shutil.rmtree(tmp_path / "c")
+        return False
+
+    done, path = pull("c", deleted)
+    assert not done and not path.exists(), "a deleted flight does not come back"
+
+
+def test_only_an_own_flight_waits_for_its_logs():
+    for armed, theirs in ((None, True), (True, False), (False, False)):
+        seat = camera_logs.Seat(lambda device, t=theirs: t)
+        seat.note("c1", armed)
+        assert not seat.waits("c1")
+
+
 def test_black_box_records_ten_times_a_second_and_offers_the_chart(tmp_path):
     clock = Clock()
     shown, opened = [], []

@@ -447,6 +447,9 @@ def test_startup_wires_the_side_readers():
     assert "starlink_dish.flyer_unknown = camera_features.flyer_unknown = camera_agent.flyer_unknown" in text
     flight = (HERE / "startup_flight.py").read_text(encoding="utf-8")
     assert "elsewhere=lambda: seat.leave_alone(device_id)" in flight
+    assert "free=free if seat.waits(device_id) else None" in flight
+    assert "return not d.activeId and not camera_agent.leave_alone(device_id)" in flight
+    assert "rt.connections.device_at(host) or d.activeId" in flight, "a viewer's black box never logs in"
     assert "seat = camera_logs.Seat(camera_agent.flown_elsewhere)" in flight and "seat.note(device_id" in flight
 
 

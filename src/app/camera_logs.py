@@ -60,6 +60,7 @@ def own(out: Path) -> bool:
 
 
 OWN_FLIGHT_S = 60  # the flight's chart is drawn first
+LATER_S = 20 * 60  # the logs of an own flight wait this long until nobody flies the camera (who_flies.FLIGHT_S)
 
 
 def _hosts(host_for) -> list[str]:
@@ -80,11 +81,13 @@ def pull(
     wait_s: float = WAIT_S,
     sleep=time.sleep,
     elsewhere=lambda: False,
+    free=None,
 ) -> bool:
     """Reads the camera's logs into ``folder/camera-logs``; host_for() is asked each try (it may have moved) and may
     give one address or several (the live connection, the tunnel address, the record's, where it was seen last):
     each is tried in turn. elsewhere() True = another station flies the camera: its one core is the pilot's, no login
-    (bench, 2027-01-01: a viewer who left took the pilot's second video from 25 to 5 fps). Asked before every try."""
+    (bench, 2027-01-01: a viewer who left took the pilot's second video from 25 to 5 fps). Asked before every try. free() True = the camera and the group say that
+    nobody flies it: given for a flight of this station's own, whose logs are then read later instead of never."""
     out = Path(folder) / flight_recorder.CAMERA_LOGS
     last_error = ""
     tried: list[str] = []
@@ -92,8 +95,15 @@ def pull(
         if attempt:
             sleep(wait_s)
         if elsewhere():
-            leave(folder, "дроном керує інша станція, його логи читає вона.")
-            return False
+            if free is None:
+                leave(folder, "дроном керує інша станція, його логи читає вона.")
+                return False
+            leave(folder, "дроном керує інша станція. Прочитаю, коли ніхто не летітиме.")
+            if not _wait_free(folder, free, wait_s, sleep):
+                if Path(folder).is_dir():
+                    leave(folder, "дроном довго керувала інша станція.")
+                return False
+            return pull(folder, host_for, shell_for, tries - attempt, wait_s, sleep, lambda: not free())
         hosts = _hosts(host_for)
         if not hosts:
             last_error = last_error or "адреса камери невідома"
@@ -114,18 +124,36 @@ def pull(
     return False
 
 
+def _wait_free(folder, free, wait_s, sleep) -> bool:
+    for _ in range(int(LATER_S // max(wait_s, 1))):
+        sleep(wait_s)
+        if not Path(folder).is_dir():
+            return False  # the flight was deleted meanwhile
+        if free():
+            return True
+    return False
+
+
 class Seat:
     """Who flew when the flight screen was left. The pilot who leaves while another station looks on loses the drone to it
     within a second, and would never read the logs of its own flight: on the known ground it still reads them for
-    OWN_FLIGHT_S. In the air, and later (the other one may have taken off), the camera is the other station's."""
+    OWN_FLIGHT_S. In the air, and later (the other one may have taken off), the camera is the other station's. Armed or not
+    was never known (no telemetry): the logs wait until nobody flies (``waits``)."""
 
     def __init__(self, elsewhere, clock=time.monotonic):
         self._elsewhere, self._clock = elsewhere, clock
         self._last = ("", False, 0.0)  # (camera, this station flew it and it stood on the known ground, when)
+        self._unknown = ""  # the camera this station flew last without knowing whether it was armed
 
     def note(self, device, armed) -> None:
         """Many times a second in flight."""
-        self._last = (device, armed is False and not self._elsewhere(device), self._clock())
+        own = not self._elsewhere(device)
+        self._last = (device, armed is False and own, self._clock())
+        self._unknown = device if armed is None and own else ""
+
+    def waits(self, device) -> bool:
+        """Asked when the flight has ended, before the next one."""
+        return bool(device) and device == self._unknown
 
     def leave_alone(self, device) -> bool:
         last, own, at = self._last

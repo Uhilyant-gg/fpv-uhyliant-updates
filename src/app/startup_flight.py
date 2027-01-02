@@ -422,7 +422,17 @@ def build(rt):
                 d.last_seen_address(device_id),
             )
 
-        camera_logs.pull(folder, hosts, dish_shell, elsewhere=lambda: seat.leave_alone(device_id))
+        def free():
+            # Not in the middle of this station's next flight either.
+            return not d.activeId and not camera_agent.leave_alone(device_id)
+
+        camera_logs.pull(
+            folder,
+            hosts,
+            dish_shell,
+            elsewhere=lambda: seat.leave_alone(device_id),
+            free=free if seat.waits(device_id) else None,
+        )
 
     import camera_journal
     import camera_photo
@@ -553,7 +563,8 @@ def build(rt):
     camera_black_box = CameraBlackBox(station_reports, dish_shell, boots_file=DATA / 'camera-boots.json')
 
     def flown_from_another_station(host):
-        device_id = rt.connections.device_at(host)
+        # An address no saved camera has any more is the open camera's (its tunnel's, after a silence): not «nobody's».
+        device_id = rt.connections.device_at(host) or d.activeId
         return camera_agent.flown_elsewhere(device_id) or camera_agent.leave_alone(device_id)
 
     camera_black_box.leave_alone = flown_from_another_station
