@@ -110,7 +110,7 @@ def write_bytes_atomic(path, data: bytes, tmp=None, new_folder: bool = True) -> 
         try:
             tmp.write_bytes(data)
             _replace(tmp, path)
-        except OSError:
+        except BaseException:
             _drop(tmp)
             raise
         _copy_later(path, data)
@@ -125,7 +125,7 @@ def write_text_atomic(path, text: str, encoding: str = "utf-8") -> None:
         try:
             tmp.write_text(text, encoding=encoding)
             _replace(tmp, path)
-        except OSError:
+        except BaseException:  # a text that cannot be encoded too
             _drop(tmp)
             raise
         if kept(path):
