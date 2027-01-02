@@ -610,7 +610,9 @@ class CameraFlash(QObject):
 
         line = self._ssh_key.public_line() if self._ssh_key is not None else ""
         if not line:
-            raise FlashError("Windows не відкриває сховище паролів, де лежить ключ станції до камер: прошивку не записую, спробуйте ще раз.")
+            raise FlashError(
+                "Windows не відкриває сховище паролів, де лежить ключ станції до камер: прошивку не записую, спробуйте ще раз."
+            )
         return {
             "uh_keys": station_ssh_key.env_keys([line]),
             "uh_id": uuid.uuid4().hex,

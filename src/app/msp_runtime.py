@@ -426,9 +426,7 @@ class MspRuntime(QObject):
 
     def _good_volts(self, volts, command) -> bool:
         now = self._clock()
-        disarmed = (
-            self._values.get('armed') is False and now - self._updated.get('armed', -1e9) <= self.STALE_SECONDS
-        )
+        disarmed = self._values.get('armed') is False and now - self._updated.get('armed', -1e9) <= self.STALE_SECONDS
         fresh = now - self._updated.get('batteryVoltage', -1e9) <= self.FIELD_STALE_SECONDS
         good = self._volts.good(volts, disarmed, now, fresh)
         self._volts_command = command if self._volts.ask_again else None
