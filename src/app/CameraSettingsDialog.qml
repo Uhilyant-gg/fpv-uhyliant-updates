@@ -73,7 +73,10 @@ Popup {
    // Another station's hub: whose it is and what the press takes from it is said first. The only way back to the
    // tunnel for a station without a group.
    if (wireguardHub.kept === true) { confirmHub = true; return }
+   hubFor = deviceId
    wireguardHub.setUpAlone()
+   if (wireguardHub.state !== "installing") hubMoved()
+   return
   }
   // «Адреса станції» not known yet: the station finds the PC's public address and opens the router's port itself.
   if (kind === "static" && (links.static || {}).state === "unconfigured") connectionsRuntime.bindThisNetwork(deviceId)
@@ -98,14 +101,21 @@ Popup {
  property bool confirmHub: false
  // The camera that goes over to WireGuard once the setup is done: never before, it would be left on a dead network.
  property string hubFor: ""
- // Nothing here to fly over: also after a failed try to take another station's hub, else there is no second one.
- function hubOff() { return wireguardHub.state === "absent" || (wireguardHub.state === "failed" && wireguardHub.kept === true) }
+ property bool hubTried: false  // a setup begun here came to nothing
+ // Nothing here to fly over: also after a failed try, else there is no second one.
+ function hubOff() { return wireguardHub.state === "absent" || (wireguardHub.state === "failed" && (wireguardHub.kept === true || hubTried)) }
  function hubMoved() {
   if (hubFor === "" || wireguardHub.state === "installing") return
   var id = hubFor
   hubFor = ""
-  if (wireguardHub.state !== "ready" && wireguardHub.state !== "joining") return  // the card stays, its text says why
+  if (wireguardHub.state !== "ready" && wireguardHub.state !== "joining") {
+   hubTried = true
+   if (id === deviceId) confirmHub = true  // the card says why, its button tries again
+   return
+  }
   confirmHub = false
+  // A flight opened since the press: its video is never sent another way by a setup that ended.
+  if (typeof account !== "undefined" && account && account.inFlight) return
   connectionsRuntime.select(id, "cloud")
  }
  Connections { target: root.hubKnown ? wireguardHub : null; function onChanged() { root.hubMoved() } }
@@ -639,7 +649,7 @@ Popup {
     objectName: "cameraHubAsk"
     visible: root.confirmHub
     level: "warn"
-    title: root.hubKnown ? String(wireguardHub.message) : ""
+    title: (root.hubKnown && String(wireguardHub.message || "")) || "WireGuard на цьому ПК ще не налаштовано."
     RowLayout {
      spacing: 6
      WindowButton {
@@ -647,7 +657,7 @@ Popup {
       enabled: root.hubFor === ""
       onClicked: { root.hubFor = root.deviceId; if (!wireguardHub.setUp(hubAsk.title)) root.hubFor = "" }
      }
-     WindowButton { objectName: "cameraHubNo"; text: "Скасувати"; primary: true; onClicked: root.confirmHub = false }
+     WindowButton { objectName: "cameraHubNo"; text: "Скасувати"; primary: true; onClicked: { root.confirmHub = false; root.hubFor = "" } }
      Item { Layout.fillWidth: true }
     }
    }

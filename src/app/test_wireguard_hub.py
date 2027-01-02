@@ -1961,6 +1961,7 @@ def test_the_sign_of_a_flight_ends_with_its_station_and_is_only_for_a_flight_ove
     assert trial._flown_by_another() and not installed._flown_by_another(), "its own flight is known without the file"
     now = wh.time.time()
     monkeypatch.setattr(wh.time, "time", lambda: now + wh.FLIGHT_FRESH_S + 2)  # closed or crashed in the flight
+    installed._backend._flight_mark.take_down()  # Windows drops it with the program
     assert not trial._flown_by_another() and installed._backend._sign.exists()
     monkeypatch.setattr(wh.time, "time", lambda: now + wh.FLIGHT_OLD_S + 60)
     assert not trial._flown_by_another() and not installed._backend._sign.exists()
@@ -2098,6 +2099,7 @@ def test_a_station_that_crashed_in_a_flight_does_not_wait_for_its_own_sign(pc):
     first.install()
     flying(first)
     first.heartbeat()
+    first._backend._flight_mark.take_down()  # Windows drops it with the program
     again = pc.station()
     assert not again._flown_by_another() and again.camera_config("cam-2", key(2))
 
@@ -2210,6 +2212,42 @@ def test_an_old_check_of_the_lan_never_ends_a_flight_over_the_tunnel(pc):
     first.heartbeat()
     first.directTick()
     assert key(1) in pc.tunnel.requests[-1]
+
+
+@pytest.mark.parametrize("was_in_it", [False, True])
+def test_a_drone_that_flies_out_of_the_lan_finds_its_place_in_the_tunnel(pc, was_in_it):
+    first, second = pc.station(), pc.station("second-account")
+    first.install()
+    now = [100.0]
+    first._clock = lambda: now[0]
+    flying(first)
+    first.over_tunnel, first.heard_outside = lambda: was_in_it, lambda: not was_in_it
+    first.heartbeat()
+    first.over_tunnel, first.heard_outside = lambda: False, lambda: True
+    now[0] += wh.TUNNEL_LEFT_S
+    first.heartbeat()
+    first.heartbeat()
+    assert second.camera_config("cam-3", key(3)) and key(1) not in pc.tunnel.requests[-1]
+    first.heard_outside = lambda: False  # out of Wi-Fi range; the last check of the LAN still says «available»
+    for _ in range(wh.OUTSIDE_LOST_S):
+        now[0] += 1
+        first.heartbeat()
+        first.directTick()
+    assert key(1) in pc.tunnel.requests[-1]
+    assert not second.camera_config("cam-4", key(4), ["203.0.113.5:51847"]), "and it keeps it"
+
+
+def test_a_flight_whose_sign_cannot_be_written_is_known_by_its_mark(pc):
+    first, second = pc.station(), pc.station("second-account")
+    first.install()
+    flying(first)
+    first.heartbeat()
+    for sign in pc.request.glob(wh.FLIGHT_SIGN + "*"):  # a full disk
+        sign.unlink()
+    assert second._setup_must_wait()
+    first.flying = lambda: False
+    first.heartbeat()
+    assert not second._setup_must_wait()
 
 
 def closed_folder(monkeypatch, pc):

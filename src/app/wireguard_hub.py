@@ -818,6 +818,8 @@ HUB_GONE_S = 3  # not this station's hub for so long = another one took it
 # A flight that was over the tunnel is taken for one on another way only when its camera answers there and was not heard
 # in the tunnel for so long. Silence alone (a hill) never ends it: its drone would lose its place in the tunnel for good.
 TUNNEL_LEFT_S = 30
+# A drone flown past the tunnel that is not heard there for so long may be on its way into it: its place is made ready.
+OUTSIDE_LOST_S = 5
 SETUP_ELSEWHERE_TEXT = (
     "Інша станція цього ПК саме зараз налаштовує WireGuard. Дочекайтеся, поки вона закінчить, і натисніть ще раз."
 )
@@ -989,6 +991,9 @@ class PcMark:
             elif handle:
                 self._here.discard(self._name)
 
+    def held(self) -> bool:
+        return bool(self._handle)
+
     def up(self) -> bool:
         """Some station has it up, this one's own counts too."""
         if sys.platform != "win32":
@@ -1151,6 +1156,8 @@ class WindowsHub:
                 found.append(
                     (0.0, sign.name, True)
                 )  # there and fresh, only not readable now: taken as a flight over the hub
+        if not found and not self._flight_mark.held() and self._flight_mark.up():
+            found.append((0.0, "", True))  # its sign cannot be written (a full disk), or a setup has just cleared it
         return found
 
     def wireguard_present(self) -> bool:
@@ -1475,6 +1482,7 @@ class WireGuardHub(QObject):
         self._tunnel_at = -1e18  # when that flight was last seen to go over the tunnel
         self._held_for_other = self._told_held = False  # a list waits for the landing of another station of this PC
         self._held = False  # such a list waits for the landing
+        self._outside_at = None  # when that flight was last heard past the tunnel (None: not, or it is over it)
         self._say_list = False  # this flight came back to the tunnel: another account's list may be in it
         self._own_at, self._was_own = -1e18, None  # when this station's hub was seen last (_watch_owner)
         self._was_kept = False  # was the hub here another station's at the last heartbeat (_watch_owner)
@@ -1808,11 +1816,19 @@ class WireGuardHub(QObject):
         flown = (member or bool(self.flying())) and hub
         if not flown:
             self._flight_since, self._over_tunnel, self._tunnel_at = None, True, -1e18
+            self._outside_at = None
             if not self._sign_up:
                 return
         else:
             way = True if member else self.over_tunnel()
+            if not way and not self._over_tunnel:
+                # An answer in the tunnel cannot come first: another account's list may have taken the camera out of it.
+                if self.heard_outside():
+                    self._outside_at = self._clock()
+                elif self._outside_at is not None and self._clock() - self._outside_at >= OUTSIDE_LOST_S:
+                    way = True
             if way:
+                self._outside_at = None
                 if not self._over_tunnel:
                     self._say_list = True
                 self._over_tunnel, self._tunnel_at = True, self._clock()

@@ -111,7 +111,7 @@ Picture = make('Picture', {'revision': int},
                 'resetAll': ((str,), None, lambda self, d: picture_calls.append(('reset', d)))})
 hub_calls, HUB_OK = [], [False]
 Hub = make('Hub', {'state': str, 'canInstall': bool, 'turnKey': str, 'reach': 'QVariantMap', 'kept': bool, 'message': str},
-           {'setUpAlone': ((), None, lambda self: hub_calls.append('alone')),
+           {'setUpAlone': ((), None, lambda self: (hub_calls.append('alone'), self._v.update(state='installing'), self.changed.emit()) and None),
             'setUp': ((str,), bool, lambda self, shown: hub_calls.append(shown) or HUB_OK[0]),
             'reconnect': ((), None, lambda self: pref_calls.append(('reconnect',))),
             'relayFor': ((str,), 'QVariantMap', lambda self, d: {'on': False})})
@@ -283,8 +283,39 @@ set_hub(state='absent')
 del chosen[:], hub_calls[:]
 set_hub(kept=False)
 item('cameraLinkChoice-cloud').clicked.emit()
-assert hub_calls == ['alone'] and chosen == ['cloud'] and not visible('cameraHubAsk'), 'nobody else has it: as before'
+def steps(*states):
+    for state in states:
+        set_hub(state=state)
+        for _ in range(5): app.processEvents()
+# Nobody else has it: no question, and the camera too goes over only when the setup is done.
+assert hub_calls == ['alone'] and chosen == [], chosen
+steps('installing')
+assert chosen == [] and not visible('cameraHubAsk')
+set_hub(message='Windows не дала дозволу.')
+steps('failed')
+assert chosen == [] and item('cameraHubAsk').property('title') == 'Windows не дала дозволу.' and visible('cameraHubAsk')
+item('cameraHubYes').clicked.emit()
+steps('installing', 'ready')
+assert chosen == ['cloud'] and not visible('cameraHubAsk')
 del chosen[:]
+# «Скасувати» while Windows asks, or a flight opened meanwhile: the camera stays where it is.
+set_hub(state='absent', kept=True)
+item('cameraLinkChoice-cloud').clicked.emit()
+item('cameraHubYes').clicked.emit()
+steps('installing')
+item('cameraHubNo').clicked.emit()
+steps('ready')
+assert chosen == [] and not visible('cameraHubAsk')
+Account = make('Account', {'inFlight': bool})
+flight = Account(inFlight=True)
+engine.rootContext().setContextProperty('account', flight)
+set_hub(state='absent')
+item('cameraLinkChoice-cloud').clicked.emit()
+item('cameraHubYes').clicked.emit()
+steps('installing', 'ready')
+assert chosen == [] and not visible('cameraHubAsk')
+flight._v['inFlight'] = False
+set_hub(kept=False)
 LINKS['cloud'] = was_cloud
 set_hub(state='ready', canInstall=False, message='')
 objs['connectionsRuntime'].changed.emit()

@@ -269,6 +269,7 @@ class ConnectionsRuntime(QObject):
         self._restart_timer.setInterval(1000)
         self._restart_timer.timeout.connect(self._look_at_restarts)
         self._agent_path: dict[str, tuple[str, float]] = {}  # device -> (host the agent answered on, time.monotonic())
+        self._agent_answered: dict[str, tuple[str, float]] = {}  # … and where it answered (heard_outside)
         self._knocks = camera_journal.Knocks(clock=clock)  # our camera's SSH port knocked only when its agent is silent
         self.video_paused = (
             lambda device_id: False
@@ -568,7 +569,7 @@ class ConnectionsRuntime(QObject):
         the checks of the other ways are minutes old in flight."""
         from wireguard_hub import in_tunnel
 
-        host, at = self._agent_path.get(device_id, ("", -1e9))
+        host, at = self._agent_answered.get(device_id, ("", -1e9))
         fresh = bool(host) and time.monotonic() - at <= AGENT_PATH_FRESH_S
         return fresh and self._selected.get(device_id) != "cloud" and not in_tunnel(host)
 
@@ -576,7 +577,11 @@ class ConnectionsRuntime(QObject):
     def note_agent_path(self, device_id, host):
         """camera_agent: its agent answered (or was moved) on this path."""
         if device_id and host:
-            self._agent_path[device_id] = (str(host), time.monotonic())
+            now = time.monotonic()
+            # The first word of a path may be only the camera's call from it; the next ones are answers to this station.
+            if self._agent_path.get(device_id, ("", 0))[0] == str(host):
+                self._agent_answered[device_id] = (str(host), now)
+            self._agent_path[device_id] = (str(host), now)
 
     def device_at(self, host) -> str:
         """The saved camera at this address, by every way the station knows to it, else "" (an archived one never). What

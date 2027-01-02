@@ -935,13 +935,16 @@ def test_only_a_fresh_answer_says_that_a_camera_is_heard_outside_the_tunnel(runt
     monkeypatch.setitem(runtime._selected, "c1", "local")
     assert runtime.over_tunnel("c1") is False and not runtime.heard_outside("c1"), "a check is no answer"
     runtime.note_agent_path("c1", "192.168.1.10")
+    assert not runtime.heard_outside("c1"), "the camera's call alone may come over a way that carries no commands"
+    runtime.note_agent_path("c1", "192.168.1.10")
     assert runtime.heard_outside("c1")
     monkeypatch.setitem(runtime._selected, "c1", "cloud")
     assert not runtime.heard_outside("c1"), "its video is in the tunnel"
     monkeypatch.setitem(runtime._selected, "c1", "local")
-    runtime.note_agent_path("c1", "10.64.3.4")
+    for _ in range(2):
+        runtime.note_agent_path("c1", "10.64.3.4")
     assert not runtime.heard_outside("c1")
-    monkeypatch.setitem(runtime._agent_path, "c1", ("192.168.1.10", -1e9))
+    monkeypatch.setitem(runtime._agent_answered, "c1", ("192.168.1.10", -1e9))
     assert not runtime.heard_outside("c1")
 
 
