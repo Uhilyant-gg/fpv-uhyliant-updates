@@ -1486,6 +1486,8 @@ class WireGuardHub(QObject):
         self._outside_at = None  # when that flight was last heard past the tunnel (None: not, or it is over it)
         # When such a list may be sent again (the tunnel's task did not take it), and the pause after that.
         self._say_at, self._say_pause = -1e18, LIST_AGAIN_S
+        # When the last flight's beginning let a list go at once; is the flight screen open.
+        self._said_early, self._flight_open = -1e18, False
         self._say_list = False  # this flight came back to the tunnel: another account's list may be in it
         self._own_at, self._was_own = -1e18, None  # when this station's hub was seen last (_watch_owner)
         self._was_kept = False  # was the hub here another station's at the last heartbeat (_watch_owner)
@@ -1807,6 +1809,23 @@ class WireGuardHub(QObject):
             for since, sign, tunnel in getattr(self._backend, "flights", list)()
         )
 
+    def _list_waits_no_more(self):
+        """A flight begins: a list that waits goes now, not after a long pause; flights that come and go in a moment
+        never send it more often than every LIST_AGAIN_S."""
+        now = self._clock()
+        if now - self._said_early >= LIST_AGAIN_S:
+            self._said_early = self._say_at = now
+        else:
+            self._say_at = min(self._say_at, self._said_early + LIST_AGAIN_S)
+        self._say_pause = LIST_AGAIN_S
+
+    def flight_opened(self, opened):
+        """The flight screen of this station opened or closed (may be told again and again). Apart from _say_flying,
+        which sees no new flight while another pilot of the group flies already or right after the one before."""
+        before, self._flight_open = self._flight_open, bool(opened)
+        if self._flight_open and not before:
+            self._list_waits_no_more()
+
     def _say_flying(self):
         """Every heartbeat of a flight over this PC's hub: the sign for the other stations of this PC; taken off after it.
         On a thread of its own: a disk that is slow for a moment never holds the picture."""
@@ -1844,8 +1863,7 @@ class WireGuardHub(QObject):
                 self._flight_since = None  # on another way now: first over the hub is who flies over it
             elif self._flight_since is None:
                 self._flight_since = getattr(self._backend, "own_flight", lambda: None)() or time.time()
-                # A list that waits goes now, not after a long pause.
-                self._say_at, self._say_pause = -1e18, LIST_AGAIN_S
+                self._list_waits_no_more()
         since, tunnel = self._flight_since or 0.0, self._over_tunnel
         self._sign_up, self._sign_busy = flown, True
 

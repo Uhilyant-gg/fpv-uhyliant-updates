@@ -2286,6 +2286,7 @@ def test_a_flight_opened_during_a_long_pause_does_not_wait_for_its_list(pc):
     assert first._say_list and first._say_at - now[0] > wh.LIST_AGAIN_S
     first._backend.apply = lambda text: sent.append(text) or apply(text)
     first.flying = lambda: True
+    first.flight_opened(True)  # said by the flight screen and seen by the heartbeat: still at once
     first.heartbeat()
     first.directTick()
     assert len(sent) == before + 1 and not first._say_list
@@ -2294,6 +2295,46 @@ def test_a_flight_opened_during_a_long_pause_does_not_wait_for_its_list(pc):
         first.directTick()
         now[0] += 1
     assert len(sent) == before + 1, "once, not at every heartbeat"
+
+
+@pytest.mark.parametrize("before", ("another pilot of the group", "a flight that closed this second"))
+def test_a_flight_the_heartbeat_does_not_see_begin_does_not_wait_either(pc, before):
+    first = pc.station()
+    first.install()
+    now = [100.0]
+    first._clock = lambda: now[0]
+    flying(first)
+    if before.startswith("another"):
+        first.flying = lambda: False
+        first.others_fly = lambda: "Оля"
+    else:
+        first.flight_opened(True)
+    sent = []
+    first._backend.apply = lambda text: sent.append(now[0]) or (False, "task refused")
+    first._say_list = True
+
+    def seconds(n):
+        for _ in range(n):
+            first.heartbeat()
+            first.directTick()
+            now[0] += 1
+
+    seconds(210)
+    assert first._say_at - now[0] > wh.LIST_AGAIN_S
+    since = first._flight_since
+    first.flight_opened(False)
+    first.flying = lambda: True
+    first.flight_opened(True)
+    opened, count = now[0], len(sent)
+    seconds(1)
+    assert sent[count:] == [opened]
+    assert first._flight_since == since, "who flew first stays"
+    # A flight that comes and goes every second: no flood.
+    for _ in range(60):
+        first.flight_opened(False)
+        first.flight_opened(True)
+        seconds(1)
+    assert min(b - a for a, b in zip(sent[count:], sent[count + 1 :])) >= wh.LIST_AGAIN_S
 
 
 def test_a_flight_whose_sign_cannot_be_written_is_known_by_its_mark(pc):
