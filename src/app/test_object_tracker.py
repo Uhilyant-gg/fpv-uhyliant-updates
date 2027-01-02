@@ -724,10 +724,11 @@ def _carried(frames, size=6.0):
     """The mark carried by its motion (`ObjectTracker._carry`) frame after frame. Each of `frames`: where the motion
     is strongest, where the look at the click is found in the picture (None: nowhere, a smeared frame), which way the
     motion goes (None: not known), and the object's size against its size at the click. The places the mark is put
-    at (samples = working px = pixels here). At the first frame the mark's own look has it where the click's look is."""
+    at (samples = working px = pixels here) and whether anything saw it there. At the first frame the mark's own look
+    has it where the click's look is; it is held to go on from where it was put last."""
     t = ot.ObjectTracker()
     t.size, t.k, t.step0 = size, 1.0, 1.0
-    out = []
+    out, at = [], None
     for i, (born, seen, heading, scale) in enumerate(frames):
         scores = np.full((81, 81), 0.3)
         if seen is not None:
@@ -736,7 +737,9 @@ def _carried(frames, size=6.0):
         t._first_at = (scores, 40.0, 40.0, 1.0, 40)
         t._born, t._heading = born, heading
         x, y, best = (seen[0], seen[1], 0.9) if i == 0 else (born[0], born[1], 0.3)
-        out.append(t._carry(x, y, best, (0.0, 0.0, 0.3, 0.0), False))
+        gx, gy = (x, y) if at is None else at
+        out.append(t._carry(x, y, best, (0.0, 0.0, 0.3, 0.0), False, gx, gy))
+        at = out[-1][:2]
     return t, out
 
 
@@ -750,17 +753,59 @@ def test_carried_by_its_motion_the_mark_stays_on_the_place_clicked_not_where_the
     nose = [6.0, 6.0, 0.0, 6.0, 0.0, 0.0, 6.0, 5.0, 1.0, 6.0]
     frames = [((20.0 + i + ahead, 40.0), (20.0 + i, 40.0), (1.0, 0.0), 1.0) for i, ahead in enumerate(nose)]
     _, put = _carried(frames)
-    for i, (x, y) in enumerate(put):
+    for i, (x, y, seen) in enumerate(put):
+        assert seen and abs(x - (20.0 + i)) <= 1.0 and abs(y - 40.0) <= 1.0, (i, x, y)
+
+
+def test_a_place_that_looks_the_same_a_jump_away_from_the_marks_way_is_not_the_place_clicked():
+    # The fifth cure, its first half. A 2-px car (1280, the owner's recording): for 145 frames the mark is on it to
+    # the pixel. Then the look at the click — never better on it than on the ground around — is found, GOOD, on a
+    # patch of ground 4 px aside: within a whole object of where the motion is strongest, so it was taken for the
+    # place clicked in that ONE frame, and the mark stood beside the car from then on (52 % held where 97 % were;
+    # the same with a passer beside a standing thing, who then took the mark). The place clicked cannot jump: found
+    # farther from where the mark should have got to than a frame's jump (JUMP), it is another place.
+    frames = [((20.0 + i, 40.0), (20.0 + i, 40.0), (1.0, 0.0), 1.0) for i in range(4)]
+    frames += [((24.0, 40.0), (24.0, 43.0), (1.0, 0.0), 1.0)]  # (the patch: 3 px aside, the car's body ends at 2.5)
+    _, put = _carried(frames, size=2.0)
+    assert put[-1] == (24.0, 40.0, False), put
+    # (… and a way not yet measured for PROVEN frames in a row puts nothing: the mark goes where the motion is)
+    _, put = _carried(frames[2:], size=2.0)
+    assert put[-1] == (24.0, 40.0, True), put
+    # … while a step of the kind the mark makes every frame is followed as before
+    frames[-1] = ((24.0, 40.0), (24.0, 41.0), (1.0, 0.0), 1.0)
+    _, put = _carried(frames, size=2.0)
+    assert put[-1] == (24.0, 41.0, True), put
+
+
+def test_the_way_remembered_puts_the_mark_alone_for_a_few_frames_only_and_no_look_is_renewed_there():
+    # The fifth cure, its second half. The motion's point stays on the nose; the look at the click is found in the
+    # first frames and then in none (a smear): the mark goes on 6 px behind the point, where the place clicked is —
+    # for PAUSE frames, each of them said NOT seen (the look is not renewed where nothing saw the object). A way
+    # trusted without end put the mark wrong for 26 frames, its look renewed on the ground all the while, and the
+    # mark 57 px off without a word (1280, city, a small car in a shaking picture). Then the way is forgotten and
+    # the mark goes where the motion is, as before.
+    frames = [((26.0 + i, 40.0), (20.0 + i, 40.0) if i < 3 else None, (1.0, 0.0), 1.0) for i in range(8)]
+    t, put = _carried(frames)
+    for i, (x, y, seen) in enumerate(put[: 3 + ot.PAUSE]):
         assert abs(x - (20.0 + i)) <= 1.0 and abs(y - 40.0) <= 1.0, (i, x, y)
-
-
-def test_the_way_from_the_motion_to_the_place_clicked_is_remembered_through_frames_the_look_is_not_found():
-    # The motion's point stays on the nose; the look at the click is found in the first frames and then in none (a
-    # smear): the mark goes on 6 px behind the point, where the place clicked is, not onto the nose.
-    frames = [((26.0 + i, 40.0), (20.0 + i, 40.0) if i < 3 else None, (1.0, 0.0), 1.0) for i in range(12)]
+        assert seen == (i < 3), (i, seen)
+    assert put[3 + ot.PAUSE] == (26.0 + 3 + ot.PAUSE, 40.0, True) and t._offset is None, put
+    # (a way measured in fewer frames than PROVEN is not trusted at all)
+    frames = [((26.0 + i, 40.0), (20.0 + i, 40.0) if i < 2 else None, (1.0, 0.0), 1.0) for i in range(4)]
     _, put = _carried(frames)
-    for i, (x, y) in enumerate(put):
-        assert abs(x - (20.0 + i)) <= 1.0 and abs(y - 40.0) <= 1.0, (i, x, y)
+    assert put[2] == (28.0, 40.0, True), put
+
+
+def test_nothing_is_measured_in_a_frame_the_pictures_motion_is_not_known():
+    # (a jolt: where the mark should have got to is not known, so nothing says the place found is the place clicked)
+    t = ot.ObjectTracker()
+    t.size, t.k, t.step0, t.step = 6.0, 1.0, 1.0, 1.0
+    scores = np.full((81, 81), 0.3)
+    scores[40, 41] = 0.9
+    t._first_at = (scores, 40.0, 40.0, 1.0, 40)
+    t._offset, t._proven, t._born, t._heading = (-4.0, 0.0, None), ot.PROVEN, (45.0, 40.0), None
+    assert t._carry(41.0, 40.0, 0.9, (0.0, 0.0, 0.3, 0.0), False, 41.0, 40.0, False) == (45.0, 40.0, True)
+    assert t._proven == 0
 
 
 def test_the_look_now_says_the_place_in_a_frame_the_look_at_the_click_is_not_found_and_the_way_stays():
@@ -771,25 +816,22 @@ def test_the_look_now_says_the_place_in_a_frame_the_look_at_the_click_is_not_fou
     t = ot.ObjectTracker()
     t.size, t.k, t.step0, t.step = 6.0, 1.0, 1.0, 1.0
     t._first_at = (np.full((81, 81), 0.3), 40.0, 40.0, 1.0, 40)
-    t._offset, t._born, t._heading = (0.0, 0.0, None), (45.0, 40.0), None
-    assert t._carry(41.0, 40.0, 0.9, (0.0, 0.0, 0.3, 0.0), False) == (41.0, 40.0)
+    t._offset, t._proven, t._born, t._heading = (0.0, 0.0, None), ot.PROVEN, (45.0, 40.0), None
+    assert t._carry(41.0, 40.0, 0.9, (0.0, 0.0, 0.3, 0.0), False, 41.0, 40.0) == (41.0, 40.0, True)
     assert t._offset == (0.0, 0.0, None)
     # (not sure, or farther than its body from where the way puts it: a look-alike — the mark goes by the way)
-    assert t._carry(41.0, 40.0, 0.6, (0.0, 0.0, 0.3, 0.0), False) == (45.0, 40.0)
-    assert t._carry(38.0, 40.0, 0.9, (0.0, 0.0, 0.3, 0.0), False) == (45.0, 40.0)
+    assert t._carry(41.0, 40.0, 0.6, (0.0, 0.0, 0.3, 0.0), False, 41.0, 40.0) == (45.0, 40.0, False)
+    assert t._carry(38.0, 40.0, 0.9, (0.0, 0.0, 0.3, 0.0), False, 41.0, 40.0) == (45.0, 40.0, False)
 
 
 def test_the_way_remembered_turns_and_grows_with_the_object():
     # It is remembered along the object's heading and in the object's own size: the car turns a quarter (its nose is
     # now BELOW its middle) and the drone comes nearer (it is half as big again), the look not found meanwhile.
     t, put = _carried(
-        [
-            ((46.0, 40.0), (40.0, 40.0), (1.0, 0.0), 1.0),
-            ((40.0, 46.0), None, (0.0, 1.0), 1.0),
-            ((40.0, 49.0), None, (0.0, 1.0), 1.5),
-        ]
+        [((46.0, 40.0), (40.0, 40.0), (1.0, 0.0), 1.0)] * ot.PROVEN
+        + [((40.0, 46.0), None, (0.0, 1.0), 1.0), ((40.0, 49.0), None, (0.0, 1.0), 1.5)]
     )
-    for x, y in put:
+    for x, y, _ in put:
         assert abs(x - 40.0) <= 1.0 and abs(y - 40.0) <= 1.0, put
 
 
@@ -797,7 +839,36 @@ def test_a_mark_too_far_from_the_motion_to_be_on_the_same_thing_is_put_onto_the_
     # (its look stayed behind on ground that looks the same while the object walked off: farther from where the
     # motion is than the object's own body reaches — nothing is remembered, the mark goes where the motion is)
     t, put = _carried([((40.0, 40.0), (28.0, 40.0), (1.0, 0.0), 1.0), ((41.0, 40.0), None, (1.0, 0.0), 1.0)])
-    assert put == [(40.0, 40.0), (41.0, 40.0)], put
+    assert put == [(40.0, 40.0, True), (41.0, 40.0, True)], put
+
+
+def test_a_jump_to_another_place_is_not_taken_for_the_objects_speed(monkeypatch):
+    # A thing crosses right over the followed one: for a frame its look is found, sure, 12 px aside (a place that
+    # looks the same), and the next frames nowhere. The jump was held to be no travel (step_own) and yet counted into
+    # its speed: the mark then went on «as it moved» 3 px a frame along the jump, 80 px off by the time the object
+    # showed again, and lost (tools/target_bench, movers, «its way crossed»: held only while its look happened to be
+    # a hair's breadth surer there).
+    monkeypatch.setattr(ot, "MOVES", 0.0)  # (no judge of motion: the mark goes by its look alone, as in that frame)
+    rels = []
+    for near in (True, False):
+        ground, rng = _ground(seed=3), np.random.default_rng(4)
+        tracker = ot.TargetTracker()
+        tracker.aim(0.5, 0.5)
+        for i in range(41):
+            aside = (6.0, 5.0) if i == 40 else (0.0, 0.0)
+            full = _full(ground, 600.0, 600.0, (600.0 + 0.6 * i + aside[0], 600.0 + aside[1], 3.0, 235.0), 1.5, rng)
+            tracker.update(_small(full), full)
+            if i == 39:
+                obj = next(v for v in vars(tracker).values() if isinstance(v, ot.ObjectTracker))
+                rel = obj.rel
+                assert np.hypot(rel[0] - 0.6 * K, rel[1]) < 0.3 * K and obj.sure > 0, (rel, obj.sure)
+                obj._strangers = ot.BORN_ALONE if near else 0  # (another thing that moves has just been at it)
+        assert np.hypot(obj.pos[0] - K * (W / 2 + 24.0 + 6.0), obj.pos[1] - K * (H / 2 + 5.0)) < 1.5 * K, obj.pos
+        assert obj.step_own is None
+        rels.append((rel, obj.rel))
+    assert rels[0][1] == rels[0][0], rels
+    # (with nobody near, a jump is how a mark left behind on the ground gets to know its speed: as before)
+    assert rels[1][1] != rels[1][0], rels
 
 
 # The drone flies up to a STANDING thing (the review of PR #987, the last find). With the frames before the click the

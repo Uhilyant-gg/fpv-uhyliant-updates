@@ -118,6 +118,7 @@ GONE = 0.15  # … while its look matches the place on the ground this much wors
 JUMP = 2.0  # working px a frame beyond its own speed: a step so unlike how it has been going is a jump
 TRAVEL = 3.0  # working px over the ground since it was first seen away from its place: it drives
 STOOD = 24  # frames a look that stands away from the ground's place is left there before it is put back
+PROVEN = 3  # frames in a row the way from its motion to the place clicked is measured before it is trusted alone
 PAUSE = 3  # frames in a row its look may be unsure without the way starting anew, once it was SEEN to leave its place
 # What moves against the ground (Moves) is a judge only: it is never added to the scores the object is followed by.
 MOVES = 0.5  # the look at the click is looked for among the places that move: this is what moving adds there (0: off) …
@@ -1202,6 +1203,8 @@ class ObjectTracker:
         self._born = None
         self._heading = None  # which way its motion goes over the ground (a unit vector), when its way is long enough
         self._offset = None  # the place clicked from where its motion is strongest (see _carry)
+        self._proven = 0  # frames in a row that way has been measured
+        self._blind = 0  # frames in a row it alone has put the mark
         self._first_at = None  # how the look at the click matches all over this frame's picture (see _first_near)
         self.in_motion = 0.0  # how much the place it was found at moves against the ground (0..1)
         self.first = None  # its look at the click
@@ -1543,22 +1546,30 @@ class ObjectTracker:
         iy, ix = divmod(int(np.argmax(part)), part.shape[1])
         return cx + (x0 + ix - r) * step, cy + (y0 + iy - r) * step, float(part[iy, ix])
 
-    def _carry(self, x, y, best, first, anchored):
-        """Where the mark goes in a frame its motion carries it: the place CLICKED, not where the motion is strongest.
-        That point is on the object's end — the part that has come onto new ground since the picture it is compared
-        with, its nose — or in its middle, and hops between the two from frame to frame; the place clicked is some
-        way behind it. Put onto the point itself, the mark stood on the nose of a 6-px car half the time, its look was
-        renewed there, and once the motion was not seen (the judge's pictures beginning anew in a shaking frame) it
-        stayed on that edge and slipped to the ground beside (640, fox, 6 px at 0.5 px a frame: 43 % held from the
-        worst click, 94 % with no judge at all).
+    def _carry(self, x, y, best, first, anchored, gx, gy, known=True):
+        """Where the mark goes in a frame its motion carries it, and whether anything SAW it there: the place CLICKED,
+        not where the motion is strongest. That point is on the object's end — the part that has come onto new ground
+        since the picture it is compared with, its nose — or in its middle, and stays on one of the two for frames
+        on end; the place clicked is some way behind it. Put onto the point itself, the mark stood on the nose of a
+        6-px car half the time, its look was renewed there, and once the motion was not seen (the judge's pictures
+        beginning anew in a shaking frame) it stayed on that edge and slipped to the ground beside (640, fox, 6 px at
+        0.5 px a frame: 43 % held from the worst click, 94 % with no judge at all).
         The way from the point to the place clicked is REMEMBERED (`_offset`, in the object's own size and along its
-        heading: it turns and grows with the object), and measured anew every frame the look at the click is found,
-        GOOD, within the object's own body of where that way puts it — or, not found there (the point has hopped),
-        as far from the point as the place clicked can be. No other place need look worse: the motion
-        has said where the object is, a look-alike a body away is not a rival. In a frame it is not found, the look
-        now says the place (within that body), and with neither the mark goes on where the way remembered puts it.
-        (x, y), `best`: where the look now put the mark this frame; `first`, `anchored`: the look at the click's best place in all the picture, and whether it
-        is sure."""
+        heading: it turns and grows with the object). It BEGINS where the mark's own look has been going, in the
+        frame its motion is first followed, and is measured anew by the look at the click — which need not be better
+        there than anywhere else (a small thing on bare ground never is) but must be found where the place clicked
+        can BE: within the object's body of where the way remembered puts it, or as far from the point as the place
+        clicked can be, AND no farther from where the mark should have got to by its own going than one frame's jump
+        (`JUMP`). Without the last, a patch of ground that looks the same, a whole object away from the point, was
+        taken for the place clicked in one frame and the mark stood beside the object from then on (1280, a 2-px car:
+        52 % held where 97 % were; a passer beside a standing thing took the mark).
+        The way is PROVEN when it has been measured `PROVEN` frames in a row; only then may it put the mark alone, in
+        a frame neither look says the place — for `PAUSE` frames in a row at most, and such a frame does not renew the
+        look (nothing saw the object there). Then it is forgotten and the mark goes where the motion is strongest, as
+        before any of this. In a frame the picture's own motion is not known nothing is measured.
+        (x, y), `best`: where the look now put the mark this frame; `first`, `anchored`: the look at the click's best
+        place in all the picture, and whether it is sure; (gx, gy): where the mark should be by how it has been
+        going; `known`: the picture's motion since the last frame is known."""
         k = self.k
         bx, by = self._born
         unit = self.scale * k  # (pixels of the frame a working pixel of the object at its size at the click)
@@ -1566,44 +1577,64 @@ class ObjectTracker:
         # (the point is the middle of a window as wide as the object, found within `body` of its way: farther from
         # the mark than this it is not on the same thing)
         most = (self.size * self.scale + BORN_REACH) * k
+        jump = JUMP * k + math.hypot(*self.rel)
         head = self._heading
+        if anchored and math.hypot(first[0] - bx, first[1] - by) <= body:
+            # (its look at the click, surely found within its own body of where its motion is strongest, is the
+            # place clicked to the pixel: the strongest motion is at the edge of a big object, not its middle)
+            plain = (first[0], first[1])
+        else:
+            plain = (bx, by)
+        if not known:
+            self._proven = 0
+            return plain[0], plain[1], True
+        found = None
         if self._offset is None:
             # its motion and the mark known together for the first time: the mark is where its look has been going
-            if best >= GOOD and math.hypot(x - bx, y - by) <= most:
-                tx, ty = x, y
-            else:
-                tx, ty = bx, by
+            if best >= GOOD and math.hypot(x - bx, y - by) <= most and math.hypot(x - gx, y - gy) <= jump:
+                found = (x, y)
+            self._proven = self._blind = 0
         else:
             ox, oy, was = self._offset
             if was is not None and head is not None:  # (it has turned since: the way turns with it)
                 c, s = was[0] * head[0] + was[1] * head[1], was[0] * head[1] - was[1] * head[0]
                 ox, oy = ox * c - oy * s, ox * s + oy * c
             tx, ty = bx + ox * unit, by + oy * unit
-        # … and when it is not there (the point hopped from the object's middle to its nose, farther than its body):
-        # anywhere the point can be from the place clicked
-        if anchored and (
-            math.hypot(first[0] - tx, first[1] - ty) <= body or math.hypot(first[0] - bx, first[1] - by) <= most
-        ):
-            tx, ty = first[0], first[1]
-        else:
-            for near in (self._first_near(tx, ty, body), self._first_near(bx, by, most)):
-                if near is not None and near[2] >= GOOD:
-                    tx, ty = near[0], near[1]
-                    break
+            if anchored and (
+                math.hypot(first[0] - tx, first[1] - ty) <= body or math.hypot(first[0] - bx, first[1] - by) <= most
+            ):
+                found = (first[0], first[1])
             else:
-                if self._offset is not None and best >= GOOD and math.hypot(x - tx, y - ty) <= body:
-                    # the look at the click found nowhere near (a smear, the object has turned a little): the look
-                    # NOW, sure within the object's body of where the way remembered puts it, has been on the place
-                    # clicked until this frame and says where that is. The way itself stays as it was remembered:
-                    # measured by a look that is renewed on what is under it, it would creep behind the object with
-                    # the look, onto ground that looks the same
-                    return x, y
-        ox, oy = tx - bx, ty - by
+                # … and when it is not there (the point went from the object's middle to its nose, farther than its
+                # body): anywhere the point can be from the place clicked
+                for near in (self._first_near(tx, ty, body), self._first_near(bx, by, most)):
+                    if near is not None and near[2] >= GOOD and math.hypot(near[0] - gx, near[1] - gy) <= jump:
+                        found = (near[0], near[1])
+                        break
+                else:
+                    if best >= GOOD and math.hypot(x - tx, y - ty) <= body:
+                        # the look at the click found nowhere near (a smear, the object has turned a little): the
+                        # look NOW, sure within the object's body of where the way remembered puts it, has been on
+                        # the place clicked until this frame and says where that is. The way itself stays as it was
+                        # remembered: measured by a look that is renewed on what is under it, it would creep behind
+                        # the object with the look, onto ground that looks the same
+                        self._blind = 0
+                        return x, y, True
+                    if self._proven >= PROVEN and self._blind < PAUSE:
+                        self._blind += 1
+                        return tx, ty, False
+        if found is None:
+            self._offset = None
+            self._proven = self._blind = 0
+            return plain[0], plain[1], True
+        ox, oy = found[0] - bx, found[1] - by
         far = math.hypot(ox, oy)
         if far > most:
             ox, oy = ox * most / far, oy * most / far
         self._offset = (ox / unit, oy / unit, head)
-        return bx + ox, by + oy
+        self._proven = min(self._proven + 1, PROVEN)
+        self._blind = 0
+        return bx + ox, by + oy, True
 
     def _reach(self) -> float:
         """What begins this near the object's middle is its own motion (working px)."""
@@ -1760,7 +1791,7 @@ class ObjectTracker:
         elif best >= GOOD:
             self._held += 1
         if self.carried:
-            x, y = self._carry(x, y, best, first, anchored)
+            x, y, seen = self._carry(x, y, best, first, anchored, gx, gy, moved is not None)
             self._rode = 0
             self._put = (x, y)
         else:
@@ -1808,7 +1839,8 @@ class ObjectTracker:
                 hop = math.hypot(own[0] - self.rel[0], own[1] - self.rel[1])
                 f = 0.3 * min(1.0, JUMP * k / hop) if hop > 0 else 0.0
                 self.rel = (self.rel[0] + f * (own[0] - self.rel[0]), self.rel[1] + f * (own[1] - self.rel[1]))
-            self.look.learn(sample(img, x, y, self.step, self.look.n), LEARN)
+            if seen:  # (put by the way remembered alone, nothing saw it there: its look is not renewed)
+                self.look.learn(sample(img, x, y, self.step, self.look.n), LEARN)
         elif best >= GOOD:
             # only a sure frame says how it moves (an unsure one may be a little off: its place is taken, the motion
             # it would show is not)
@@ -1818,8 +1850,13 @@ class ObjectTracker:
                 own = (x - old[0] - moved[0] * k, y - old[1] - moved[1] * k)
                 # a step unlike how it has been going is a jump (to another thing that looks the same), not travel
                 jump = math.hypot(own[0] - self.rel[0], own[1] - self.rel[1])
-                self.step_own = None if jump > JUMP * k + math.hypot(*self.rel) and not went else own
-                if not went:  # (the step back onto it is the way it went meanwhile, not its speed)
+                jumped = jump > JUMP * k + math.hypot(*self.rel) and not went
+                self.step_own = None if jumped else own
+                # (the step back onto it is the way it went meanwhile, not its speed; and a jump while another thing
+                # that moves is at it is no speed either: taken for one, it sent the mark flying off along the jump —
+                # a thing crossing right over the object, the mark 12 px aside in one frame and 80 px away 30 frames
+                # later. With nobody near, a jump is how a mark left behind on the ground gets to know its speed.)
+                if not went and not (jumped and self._strangers > 0):
                     self.rel = (0.3 * own[0] + 0.7 * self.rel[0], 0.3 * own[1] + 0.7 * self.rel[1])
             self.sure += 1
             self.look.learn(sample(img, x, y, self.step, self.look.n), 1.0 if went else LEARN)
